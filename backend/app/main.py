@@ -14,7 +14,7 @@ from .database import Base, SessionLocal, engine
 from .models import AnalysisResult, Company
 from .routers import (
     alerts, analysis, audit, auth, collection, company, dashboard, decisions,
-    demo_events, finance, finance_market, finance_news, financial, kpi, news, ops, reports, simulation,
+    demo_events, erp_demo, finance, finance_market, finance_news, financial, kpi, management_analysis, news, ops, reports, simulation,
 )
 from .seed import seed
 
@@ -189,7 +189,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.auth_router, company.company_router, dashboard.router,
+for r in (auth.auth_router, company.company_router, erp_demo.router, management_analysis.router, dashboard.router,
           financial.router, news.router, finance.router, finance_news.router, finance_market.router, analysis.router,
           simulation.router, alerts.router, decisions.router,
           reports.router, audit.router, collection.router, kpi.router,

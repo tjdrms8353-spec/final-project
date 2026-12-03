@@ -45,6 +45,19 @@ class Company(Base):
     material_purchases = relationship("MaterialPurchase", back_populates="company", cascade="all, delete-orphan")
 
 
+class CompanyAnalysisSettings(Base):
+    """기업별 분석 템플릿·목표·데이터 사용 설정."""
+
+    __tablename__ = "company_analysis_settings"
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), primary_key=True)
+    sub_industry: Mapped[str] = mapped_column(String(100), default="")
+    template_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    goals: Mapped[dict] = mapped_column(JSON, default=dict)
+    risk_thresholds: Mapped[dict] = mapped_column(JSON, default=dict)
+    data_preferences: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class User(Base):
     __tablename__ = "users"
 
