@@ -103,6 +103,7 @@ def test_integrated_fx_cash_interest_and_purchase_scenarios(client, db, owner_he
     assert len(result["fx"]["sensitivity"]) == 5
     confirmed = result["cash_flow_with_fx"]["confirmed"]["scenarios"]["+0%"]
     base = result["cash_flow_with_fx"]["base"]["scenarios"]["+0%"]
+    assert len(base["weekly_flows"]) == 13
     assert "FX-AP-DEMO-001" in confirmed["fx_exposure_ids_included"]
     assert "FX-AR-DEMO-001" not in confirmed["fx_exposure_ids_included"]
     assert "FX-AR-DEMO-001" in base["fx_exposure_ids_included"]

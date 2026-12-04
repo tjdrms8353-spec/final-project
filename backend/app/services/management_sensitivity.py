@@ -57,6 +57,7 @@ def integrated_impact_analysis(grouped, as_of, exchange_rate, cash_flow, foreign
         scenario_results = {}
         for rate_label, scenario_rate in (rates or {"unavailable": None}).items():
             daily = [dict(point) for point in original.get("daily", [])]
+            weekly_flows = [dict(point) for point in original.get("weekly_flows", [])]
             by_day = {p["date"]: p for p in daily}
             skipped = []
             included = []
@@ -79,12 +80,19 @@ def integrated_impact_analysis(grouped, as_of, exchange_rate, cash_flow, foreign
                 for point in daily:
                     if point["date"] >= settlement:
                         point["balance"] += delta
+                if weekly_flows:
+                    week_index = ((date.fromisoformat(settlement) - date.fromisoformat(daily[0]["date"])).days - 1) // 7
+                    if 0 <= week_index < len(weekly_flows):
+                        field = "inflow" if side == "receivable" else "outflow"
+                        weekly_flows[week_index][field] += abs(delta)
+                        weekly_flows[week_index]["net"] = weekly_flows[week_index]["inflow"] - weekly_flows[week_index]["outflow"]
                 included.append(row.get("exposure_id"))
             low = min((p["balance"] for p in daily), default=None)
             minimum_cash = _d(minimum_operating_cash)
             scenario_results[rate_label] = {"status": "partial" if included else "unavailable", "daily": daily,
                                             "minimum_balance": low,
                                             "weekly": [daily[min(w * 7 - 1, len(daily) - 1)] for w in range(1, 14)],
+                                            "weekly_flows": weekly_flows,
                                             "first_cash_shortage": next((p["date"] for p in daily if p["balance"] < 0), None),
                                             "first_below_minimum": next((p["date"] for p in daily if p["balance"] < minimum_cash), None),
                                             "required_liquidity": max(0, float(minimum_cash) - low) if low is not None else None,
@@ -110,20 +118,24 @@ def integrated_impact_analysis(grouped, as_of, exchange_rate, cash_flow, foreign
     price_sensitivities = []
     for material in inventory or []:
         history = material.get("purchase_price_history") or []
-        unit_price = history[-1].get("unit_price") if history else None
+        krw_history = [row for row in history if str(row.get("currency") or "").upper() == "KRW"]
+        price_row = (krw_history or history)[-1] if history else {}
+        unit_price = price_row.get("unit_price")
         need = (material.get("scenarios") or {}).get("all_planned", {}).get("purchase_required_qty")
         if need is None:
             need = (material.get("scenarios") or {}).get("confirmed", {}).get("purchase_required_qty")
         if unit_price is None or need is None:
             continue
         base_cost = _d(unit_price) * _d(need)
+        currency = str(price_row.get("currency") or "currency_unavailable").upper()
         price_sensitivities.append({"material_id": material.get("material_id"), "unit": material.get("purchase_unit"),
                                     "quantity": need, "reference_unit_price": unit_price,
-                                    "reference_cost": float(base_cost), "currency": "KRW",
-                                    "reference_observation_date": history[-1].get("date") or history[-1].get("order_date"),
-                                    "reference_purchase_order_id": history[-1].get("purchase_order_id"),
+                                    "reference_cost": float(base_cost), "currency": currency,
+                                    "reference_observation_date": price_row.get("date") or price_row.get("order_date"),
+                                    "reference_purchase_order_id": price_row.get("purchase_order_id"),
                                     "scenarios": [{"change_pct": pct, "cost": float(base_cost * (1 + _d(pct) / 100)),
-                                                   "delta_krw": float(base_cost * _d(pct) / 100)} for pct in (-10, 0, 10)],
+                                                    "delta_krw": float(base_cost * _d(pct) / 100) if currency == "KRW" else None,
+                                                    "delta_contract_currency": float(base_cost * _d(pct) / 100)} for pct in (-10, 0, 10)],
                                     "status": "partial", "price_basis": "latest stored ERP demo purchase price; not linked to external spot-price movement",
                                     "source_ref": material.get("material_id")})
 

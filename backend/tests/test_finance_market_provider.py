@@ -93,4 +93,11 @@ def test_company_profile_relevance_uses_finance_indicator_ids():
                          "KR_EXPORTS_USD", "KR_IMPORTS_USD", "KR_CPI_2020", "KR_PPI_2020",
                          "KR_REAL_GDP_QOQ", "KR_POLICY_RATE", "GDPC1", "PPIFIS"):
         assert relevance({"indicator_id": indicator_id}, profile)["classification"] == "indirect"
+    assert relevance({"indicator_id": "PCOPPUSDM"}, profile)["classification"] == "indirect"
+    selected = FinanceMarketProvider.select_for_profile(
+        [{"indicator_id": "PCOPPUSDM"}, {"indicator_id": "PALUMUSDM"},
+         {"indicator_id": "KOSIS_SEMI_PRODUCTION_INDEX_SA"}, {"indicator_id": "GDPC1"}], profile)
+    assert [item["indicator_id"] for item in selected] == ["PCOPPUSDM", "KOSIS_SEMI_PRODUCTION_INDEX_SA", "GDPC1"]
+    assert "실제 구매단가" in selected[0]["selection_basis"]
+    assert FinanceMarketProvider.profile_trade_selection({"industry": "semiconductor"})["hs_code_confidence"] == "broad"
     assert relevance({"asset_id": "WTI_FRED", "display_name": "WTI"}, profile)["classification"] == "unconfirmed"

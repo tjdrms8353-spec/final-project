@@ -12,6 +12,13 @@ def test_hanbit_context_templates_and_provenance(db):
     assert context["template"]["id"] == "SEMICONDUCTOR_MANUFACTURING"
     assert context["settings"]["goals"]["monthly_revenue"]["value"] == 10_000_000_000
     assert context["settings"]["risk_thresholds"]["max_material_shortage_items"]["value"] == 0
+    registry = {item["id"]: item for item in context["kpi_registry"]}
+    assert registry["revenue"]["calculation_ref"] == "financial_report.revenue"
+    assert registry["revenue"]["target"]["value"] == 10_000_000_000
+    assert {"name", "definition", "unit", "source", "period", "frequency", "direction", "area", "scope", "warning_threshold"} <= registry["revenue"].keys()
+    assert registry["cash_flow"]["source"] == "MIXED"
+    assert registry["production_attainment"]["scope"] == "manufacturing"
+    assert "material_shortage" in registry
     internal = next(x for x in context["data_sources"] if x["source"] == "INTERNAL" and x["area"] == "월별 재무")
     finance = next(x for x in context["data_sources"] if x["provider"] == "Finance API proxy")
     erp = next(x for x in context["data_sources"] if x["source"] == "ERP")

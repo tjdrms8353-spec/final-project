@@ -1,14 +1,17 @@
 """공통 분석 서비스: 정책이 적용된 provider를 통해 원천을 읽는다."""
 from datetime import date, timedelta
+import logging
 from fastapi import HTTPException
 from ..models import Company, FinancialMonthly, Membership
 from .analysis_context import build_analysis_context, data_metadata
 from .erp_demo_provider import VersionedDemoERPProvider
 from .management_calculations import cash_forecast, order_backlog, sales_report
 from .management_financial import financial_report
-from .management_operations import inventory_analysis, production_analysis, foreign_exposure_analysis
+from .management_operations import inventory_analysis, production_analysis, foreign_exposure_analysis, purchasing_analysis, liquidity_analysis
 from .finance_market_provider import FinanceMarketProvider
 from .management_sensitivity import integrated_impact_analysis
+
+logger = logging.getLogger(__name__)
 
 
 def _records(provider, db, user, area):
@@ -40,15 +43,17 @@ def _build_core(db, user, requested_as_of=None, include_external=True):
         provider.availability(db, user)
         erp_status = "available"
     except HTTPException as exc:
+        logger.exception("ERP provider authorization failed (HTTP %s)", exc.status_code)
         if exc.status_code not in (403, 404):
             raise
     except (OSError, ValueError):
+        logger.exception("ERP provider initialization or authorization failed")
         erp_status = "error"
     as_of = requested_as_of or (provider.manifest["as_of_date"] if erp_status == "available" else date.today().isoformat())
     financial = {"status": "unavailable", "value": None, "as_of": as_of}
     if prefs.get("include_internal"):
         try:
-            financial = financial_report(db, db.get(Company, user.company_id), as_of, prefs.get("allow_generated_data") is True)
+            financial = financial_report(db, db.get(Company, user.company_id), as_of, prefs.get("allow_generated_data") is True, context["settings"]["risk_thresholds"]["max_customer_concentration"])
         except (ValueError, TypeError, ArithmeticError):
             financial = {"status": "error", "value": None, "as_of": as_of}
     finance, sales = [], []
@@ -66,6 +71,7 @@ def _build_core(db, user, requested_as_of=None, include_external=True):
                 else:
                     operations[area] = rows
             except (OSError, ValueError, KeyError, HTTPException):
+                logger.exception("ERP data loading failed for area %s", area)
                 erp_errors[area] = "error"
     grouped = {}
     for row in finance + sales + [row for rows in operations.values() for row in rows]:
@@ -134,7 +140,8 @@ def _build_core(db, user, requested_as_of=None, include_external=True):
     extra = {}
     specs = (
         ("inventory", "purchasing_inventory_bom", inventory_analysis, ["purchasing_inventory_bom", "production_quality_delivery", "orders"], ["예약 배분과 계획 생산은 시연 가정", "구매 필요량은 안전재고 보충 미포함"]),
-        ("production", "production_quality_delivery", production_analysis, ["production_quality_delivery"], ["설비 가동률은 OEE가 아님", "생산능력 및 정확한 지연일 미확보"]),
+        ("production", "production_quality_delivery", production_analysis, ["production_quality_delivery"], ["설비 가동률은 OEE가 아님", "불량 원인·정비 일정·생산능력 원천 미확보"]),
+        ("liquidity", "lending_receivables_payables", liquidity_analysis, ["lending_receivables_payables"], ["채권채무 잔액과 일정의 원천 범위 차이", "기간 평균 잔액 및 신용 매출·매입 원천 미확보"]),
         ("foreign_exposure", "lending_receivables_payables", foreign_exposure_analysis, ["lending_receivables_payables", "orders", "purchasing_inventory_bom"], ["환율 미적용", "헤지 후 순노출 미확인", "발주상 미래 채무는 회계상 확정 미지급금과 다름"]),
     )
     for name, area, calculate, dependencies, limits in specs:
@@ -145,6 +152,25 @@ def _build_core(db, user, requested_as_of=None, include_external=True):
         elif erp_status == "available" and as_of == provider.manifest["as_of_date"] and all(dep == "orders" and sales or dep in operations for dep in dependencies):
             try:
                 value = calculate(grouped, as_of)
+                if name == "production" and value is not None:
+                    plan_by_id = {row["plan_id"]: row for row in value["future_plans"]}
+                    material_risks = []
+                    for material in extra.get("inventory", {}).get("value") or []:
+                        scenario = material.get("scenarios", {}).get("all_planned", {})
+                        first_shortage = scenario.get("first_shortage")
+                        if not first_shortage:
+                            continue
+                        affected = [plan_by_id[item["plan_id"]] for item in scenario.get("affected_work_orders", [])
+                                    if item.get("plan_id") in plan_by_id]
+                        material_risks.append({"material_id": material["material_id"],
+                                               "material_name": material.get("material_name"),
+                                               "unit": material.get("unit"),
+                                               "shortage_date": first_shortage["date"],
+                                               "shortage_qty": first_shortage["shortage_qty"],
+                                               "scenario": "계획 수요 포함", "affected_plans": affected,
+                                               "affected_products": sorted({(row.get("product_id"), row.get("product_name"), row.get("unit"))
+                                                                            for row in affected})})
+                    value["material_shortage_risks"] = material_risks
                 status = "partial" if value is not None else "unavailable"
             except (ValueError, KeyError, TypeError, ArithmeticError):
                 status = "error"
@@ -152,8 +178,18 @@ def _build_core(db, user, requested_as_of=None, include_external=True):
         entry["currency"] = None
         entry["source_ref"] = dependencies
         if value is not None:
-            entry["period"] = {"from": as_of, "to": (date.fromisoformat(as_of) + timedelta(days=91)).isoformat()} if name != "production" else {"from": None, "to": as_of}
+            entry["period"] = {"from": as_of, "to": (date.fromisoformat(as_of) + timedelta(days=91)).isoformat()} if name != "production" else {"from": value["monthly"][0]["month"] if value.get("monthly") else None, "to": value.get("latest_completed_month")}
         extra[name] = entry
+    purchasing_status = "error" if erp_status == "error" or "purchasing_inventory_bom" in erp_errors else "unavailable"
+    purchasing_value = None
+    if erp_status == "available" and as_of == provider.manifest["as_of_date"] and "purchasing_inventory_bom" in operations:
+        try:
+            purchasing_value = purchasing_analysis(grouped, as_of)
+            purchasing_status = "partial" if purchasing_value is not None else "unavailable"
+        except (ValueError, KeyError, TypeError, ArithmeticError):
+            purchasing_status = "error"
+    purchasing_result = result("purchasing", purchasing_value, purchasing_status, "mixed", "ERP 발주 금액 및 기준일 재고 평가", ["외화 발주는 원화 합계에서 제외"])
+    purchasing_result["source_ref"] = ["purchase_orders", "receipts", "suppliers", "inventory"]
     integrated_impacts = integrated_impact_analysis(
         grouped, as_of, usdkrw, cash, extra.get("foreign_exposure", {}).get("value"),
         extra.get("inventory", {}).get("value"),
@@ -162,21 +198,38 @@ def _build_core(db, user, requested_as_of=None, include_external=True):
     if snapshot_as_of and as_of != snapshot_as_of:
         for entry in [*cash.values(), backlog_result, sales_result, *extra.values()]:
             entry["limitations"].append(f"ERP 스냅샷 기준일 {snapshot_as_of}과 조회 기준일이 달라 계산할 수 없습니다.")
-    return {"company_id": user.company_id, "as_of": as_of, "erp_snapshot_as_of": snapshot_as_of, "financial": financial, "cash_flow": cash, "sales": sales_result, "external_environment": external,
+    return {"company_id": user.company_id, "as_of": as_of, "erp_snapshot_as_of": snapshot_as_of, "financial": financial, "cash_flow": cash, "sales": sales_result, "purchasing": purchasing_result, "external_environment": external,
             "integrated_impacts": integrated_impacts, "order_backlog": backlog_result, **extra,
             "limitations": [], "_grouped": grouped, "_minimum": minimum}
 
 
-def _external(company_profile, as_of):
+def _external(company_profile, as_of, include_details=True, include_market_assets=True, include_trade_catalog=True):
     market_provider = FinanceMarketProvider()
     from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        jobs = [pool.submit(market_provider.catalog, as_of),
-                pool.submit(market_provider.exchange_rate, "USD/KRW", as_of),
-                pool.submit(market_provider.market_catalog, as_of)]
-        index_jobs = {market: pool.submit(market_provider.market_series, market, as_of, start=(date.fromisoformat(as_of) - timedelta(days=30)).isoformat()) for market in ("KOSPI", "KOSDAQ")}
-        finance_catalog, rate_result, catalog_result = [job.result() for job in jobs]
-        index_results = {market: job.result() for market, job in index_jobs.items()}
+    from concurrent.futures import ThreadPoolExecutor
+    # Keep the local Finance collector responsive: avoid running its heavier catalog
+    # and time-series endpoints all at once, which caused read timeouts under contention.
+    if include_trade_catalog:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            finance_job = pool.submit(market_provider.catalog, as_of, company_profile, include_details)
+            trade_job = pool.submit(market_provider.trade_catalog, company_profile)
+            finance_catalog, trade_catalog = finance_job.result(), trade_job.result()
+    else:
+        finance_catalog = market_provider.catalog(as_of, company_profile, include_details)
+        trade_catalog = {"status": "not_queried", "items": [],
+                         "selection": market_provider.profile_trade_selection(company_profile)}
+    catalog_result = market_provider.market_catalog(as_of) if include_market_assets else {"status": "not_queried", "assets": []}
+    if include_details:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            rate_job = pool.submit(market_provider.exchange_rate, "USD/KRW", as_of)
+            index_jobs = {market: pool.submit(market_provider.market_series, market, as_of,
+                                              start=(date.fromisoformat(as_of) - timedelta(days=30)).isoformat())
+                          for market in ("KOSPI", "KOSDAQ")}
+            rate_result = rate_job.result()
+            index_results = {market: job.result() for market, job in index_jobs.items()}
+    else:
+        rate_result = market_provider.exchange_rate("USD/KRW", as_of)
+        index_results = {}
     company_profile = company_profile
     external_items = []
     for indicator in finance_catalog.get("indicators", []):
@@ -189,7 +242,7 @@ def _external(company_profile, as_of):
     market_catalog["related_assets"] = [asset for asset in market_catalog["assets"]
                                        if asset["relatedness"]["classification"] != "unconfirmed"]
     market_indices = []
-    for market in ("KOSPI", "KOSDAQ"):
+    for market in index_results:
         item = index_results[market]
         latest = item.get("latest")
         market_indices.append({"id": market, "name": market, "value": latest.get("price") if latest else None,
@@ -200,10 +253,12 @@ def _external(company_profile, as_of):
                                "relatedness": market_provider.relevance({"id": market}, company_profile)})
     related_indicators = [item for item in external_items
                           if item["relatedness"]["classification"] != "unconfirmed"]
+    selected_indicators = market_provider.select_for_profile(external_items, company_profile)
     external_states = [x["status"] for x in external_items] + [usdkrw["status"], market_catalog["status"]] + [x["status"] for x in market_indices]
     finance_status = finance_catalog["status"] if finance_catalog["status"] != "available" else "partial" if any(x in {"timeout", "error", "unavailable", "stale"} for x in external_states) else "available"
     external = {"status": finance_status, "catalog": finance_catalog.get("indicators", []), "indicators": external_items,
                 "related_indicators": related_indicators, "market_catalog": market_catalog,
+                "selected_indicators": selected_indicators, "trade_catalog": trade_catalog,
                 "market_indices": market_indices,
                 "exchange_rates": [usdkrw], "news": {"status": "not_connected", "events": []},
                 "source": "EXTERNAL", "provider": "Finance API", "generated_data": False,
@@ -221,10 +276,13 @@ from .. import config
 from ..models import CompanyAnalysisSettings
 
 _CORE_CACHE = OrderedDict()
+_EXTERNAL_CACHE = OrderedDict()
 _CORE_LOCK = RLock()
 
 
-def build_management_analysis(db, user, requested_as_of=None, include_external=True, refresh=False):
+def build_management_analysis(db, user, requested_as_of=None, include_external=True, refresh=False,
+                              include_external_details=True, include_market_assets=True,
+                              include_trade_catalog=True):
     # ?? ?? ??? ?? ??? ?? ??? ????.
     if not db.query(Membership).filter_by(user_id=user.id, company_id=user.company_id).first():
         raise HTTPException(403, "?? ?? ??? ?????.")
@@ -255,7 +313,28 @@ def build_management_analysis(db, user, requested_as_of=None, include_external=T
             from .finance_market_provider import _shared_get
             _shared_get.cache_clear()
         profile = {c.name: getattr(company, c.name) for c in company.__table__.columns}
-        external, rate, related = _external(profile, result['as_of'])
+        if settings:
+            profile["sub_industry"] = settings.sub_industry
+            preferences = settings.data_preferences or {}
+            profile["data_preferences"] = preferences
+            profile["external_indicator_ids"] = preferences.get("external_indicator_ids", [])
+            profile["customs_hs_codes"] = preferences.get("customs_hs_codes", [])
+        exposure_currencies = (result.get("foreign_exposure", {}).get("value") or {}).get("currencies", [])
+        profile["foreign_currencies"] = sorted({str(row.get("currency", "")).upper() for row in exposure_currencies if row.get("currency")})
+        profile["has_fx_exposure"] = bool(exposure_currencies)
+        profile["has_loan_exposure"] = bool((result.get("liquidity", {}).get("value") or {}).get("loans"))
+        external_key = (key, result['as_of'], include_external_details, include_market_assets,
+                        include_trade_catalog, getattr(config, "FINANCE_API_BASE_URL", None))
+        with _CORE_LOCK:
+            cached_external = _EXTERNAL_CACHE.get(external_key)
+            if not refresh and cached_external and monotonic() - cached_external[0] < 300:
+                external, rate, related = deepcopy(cached_external[1])
+            else:
+                external, rate, related = _external(profile, result['as_of'], include_external_details,
+                                                    include_market_assets, include_trade_catalog)
+                _EXTERNAL_CACHE[external_key] = (monotonic(), deepcopy((external, rate, related)))
+                while len(_EXTERNAL_CACHE) > 24:
+                    _EXTERNAL_CACHE.popitem(last=False)
         result['external_environment'] = external
         result['integrated_impacts'] = integrated_impact_analysis(grouped, result['as_of'], rate, result['cash_flow'], result['foreign_exposure']['value'], result['inventory']['value'], minimum, related)
     return result

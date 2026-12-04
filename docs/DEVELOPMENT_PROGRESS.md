@@ -623,3 +623,99 @@
 - 현금·수주·재고·생산 스냅샷은 원천일에만 계산하며, 완료 월 재무는 기준일까지 끝난 월을 사용한다. 시연 ERP 보완 원천이 스냅샷보다 이전 날짜에 사용되던 경로는 기준일 검사로 차단했다. 전월·당월의 매출-재료비-인건비-기타-영업이익 차이는 각각 0원이었다.
 - 기업 설정의 산업·세부산업과 기존 템플릿을 활용하는 KPI Registry 및 산업별 KPI Template을 후속 설계에 반영한다. 지표 정의·단위·산식·기간·데이터 상태를 공통 등록하고 산업별 적용과 기업별 설정을 분리한다. 이번 단계에서 구현하지 않았다.
 - 격리 API 기준일·미래 차단 테스트 및 내부 단독 테스트 2건, 프런트 build 통과. 실제 브라우저 워터폴 라벨과 실행 중 서버의 서로 다른 화면 상태는 미검증이다. 백엔드 재시작이 필요하며 기존 서버는 종료하지 않았다.
+
+
+### 6-7 ?? UI ?? ??
+- KPI ???, ?? ??, ? ?? ??, ?? ??, ?? ?? ???, ?? ??? ?? ??? ?? ? ??.
+
+## 2026-12-04 — 6-2 ERP 로딩 장애 확인 및 회귀 검증
+
+- 사용자가 확보한 기존 응답의 `erp_snapshot_as_of: null`과 전 영역 `error` 조합은 `management_analysis.py`의 ERP provider 초기화·가용성 검사 예외 처리 경로와 일치한다. 실제 예외 유형은 확인하지 못했다. 8000번 리스너는 Uvicorn PID 22860이며 가상환경 실행 PID 24244의 자식이다. 8000 직접 요청과 5174 프록시 요청은 같은 서버 로그에 기록되었으며 인증 없는 요청은 401이었다.
+- 로컬 SQLite를 읽기 전용으로 열어 한빛세미텍의 ERP·생성 데이터 허용 상태를 확인했다. 기존 v4 원천 파일 6개의 해시가 manifest와 일치했고 모든 영역을 읽었다. 로컬 원천으로 장애가 재현되지 않아 서비스 코드는 변경하지 않았다.
+- 실제 v4 파일을 사용하는 인증 summary 통합 테스트를 보강해 통과했다. 12월 2일 매출 99.91억원, 영업이익 5.99억원, 영업이익률 약 6%, 순이익 455,458,797원(4.56%), 현금 32억원, 신규 수주 18.47억원, 잔고 42.9398억원, 생산 달성률 약 91.75%, 납기 100%, 안전재고 미달 2개, 최저 현금 -24.82억원과 추가 유동성 34.82억원을 확인했다. 12월 1일은 순이익 보완 미적용, 12월 3일은 동일 완료 월의 순이익 보완 유지와 일별 ERP 스냅샷 미확보를 검증했다.
+- 실행 서버의 인증된 ERP 응답과 기존 브라우저 오류의 traceback은 추가 확인이 필요하다. 이번 변경으로 인한 재시작은 필요하지 않다.
+
+## 2026-12-04 — 6-3 판매·수주 분석
+- 공통 summary 응답을 재사용하는 판매·수주 탭을 구현했다. 월별 KRW 확정 수주와 계획 수주, 설정 목표, 잔고 및 30일 납기 구성을 표시하며 확보되지 않은 실제 납품 금액과 제품별 수량은 미확보로 표시한다.
+- 실제 v4 기반 2026-12-02 지표 및 2026-12-01/03 스냅샷 차이를 통합 회귀 테스트에서 확인했다. 회귀 테스트 1건과 프런트엔드 build 통과.
+
+## 2026-12-04 — 6-3 판매·수주·납품 보완
+- 기존 주문·라인·납품 원천을 이용해 summary 판매 값에 주차별 확정 납기 금액, 거래처명별 수주잔고, 제품별 확정액·잔고·납품 수량의 계약 단가 환산액, 월별 납품 환산액과 정상·지연 건수를 추가했다. 계획 주문은 확정 주문에 포함하지 않는다. 납품 환산액은 회계 매출로 표시하지 않는다.
+- KPI 판매 탭에 목표 기준선, 주차별 납기 차트, 거래처·제품 상세와 납품 추이를 연결했다. v4 통합 회귀 테스트 1건 통과, 데이터 있음/없음 React SSR 확인, 프런트 build 통과. ERP 수주 원천에 제품별 남은 수량 및 개별 일정은 확보됐으나, 별도 인식 매출 금액은 원천에 없어 미확보다.
+- 백엔드 summary 응답 변경으로 백엔드 재시작 필요.
+
+## 2026-12-04 — 6-4 구매·재고 분석
+- 기존 inventory/BOM 분석을 유지하고 summary에 원천 발주액·공급업체명·기준일 재고 평가액·확정 입고 주차별 금액을 추가했다. KPI 구매·재고 탭에 월별 구매, 공급업체, 품목별 현재·예약·가용·안전·입고 수량, 13주 확정/계획 수요 전환, 구매량·반올림·비용·리드타임 기반 권장 발주일을 연결했다. 통화 및 품목 단위는 분리했다.
+- v4 통합 API 회귀 테스트 1건 통과. 확인값은 재고자산 578,600,000원, M01/M02 안전재고 미달 2 lot/20kg, M03 미달 없음. 동박 계획 수요 부족 2026-12-28 33kg, 최대 679.5kg, 포장 단위 구매 680kg. 확정 수요 기준 실제 부족 없음. 데이터 있음·없음 React SSR 및 프런트 build 통과.
+- 구매액은 발주 원천 금액으로 실제 회계 매입 인식액과 다를 수 있다. 구매 계획 발주, 현재가 기반 비용, 확정 입고 지연은 원천 범위 부족으로 미확보한다. 백엔드 수정으로 서버 재시작이 필요하다.
+
+## 2026-12-04 — 6-4 구매·재고 화면 필드 연결 보완
+- 실제 summary 필드 확인에서 재고 응답에 `material_name`이 누락되어 표, 선택 목록, 구매 의사결정 품목명이 공란으로 렌더링되는 원인을 확인하고 inventory 결과에 원천 자재명을 포함했다. 구매 summary 필드(`purchasing.value.inventory_asset_krw`, 구매 실적, 입고일정, 공급업체별 금액)는 v4 원천 기반으로 정상 생성되며 화면의 동일 필드 참조를 확인했다.
+- 재고 전망은 기존 계산을 유지한다. 총현재고에서 시작하고 예약량은 계획 수요로 한 번 반영한다. UI에 총현재고·예약·가용 수량을 함께 표시하고 전망선을 총재고로 명시했다. 구매 결정에는 부족 해소량, 안전재고 회복량, 리드타임·단가 출처와 기준일이 지난 권장 발주일 상태를 표시한다.
+- ERP 연결 전 시연 provider 사용 및 운영에서 자동 대체 금지 정책을 UI_DESIGN_GUIDE.md에 명시했다. v4 통합 테스트 1건, 데이터 있음·없음 React SSR, frontend build 통과. 백엔드 재시작 필요.
+
+## 2026-12-04 — Finance 로컬 API 연동 준비
+- 최신 `FINANCE_API_INTEGRATION_GUIDE.md`의 분리된 `financial_economic`·`industry` 목록, 기준 시작일/종료일이 있는 지표 시계열, 선택적 관세 카탈로그 규격으로 client를 보완했다. Finance 프로젝트 파일이나 DB에는 접근·수정하지 않았다.
+- 기존 timeout 2초가 직접 원인이었다. 로컬 8002 API에서 필터 없는 지표 목록(1.76MB, 약 4.1초)과 시장 카탈로그(약 3.4초)가 timeout보다 오래 걸렸고, 구 client의 시계열 요청에는 필수 `start`/`end`가 없었다. timeout 설정을 `FINANCE_API_TIMEOUT_SEC`로 분리(기본 15초)하고 외부 호출을 단계별로 제한해 동시 요청 경합을 줄였다.
+- 기업 분석 설정의 업종·제품·원자재·외화/대출 관심·선택 indicator ID를 이용해 지표를 선택하고, 반도체는 산업 지표 및 HS 8542로 연결한다. 등록된 교역국만 관세 카탈로그에 전달하며 1,845개 시계열 전체 목록을 받지 않는다. 명시된 HS 코드가 있으면 해당 코드를 우선한다.
+- 실제 8002 API 및 로컬 기업 설정을 사용한 검증: 경제 48개·산업 15개 카탈로그, 선택 지표 25개, 2026-12-02 기준 모든 관측일이 기준일 이하, 무역 카탈로그 16개 관련 옵션. USD/KRW 1,331.1원(관측일 2026-11-19, BOK_ECOS)은 기준일 시점에 오래된 자료로 `stale` 표시. 시장 카탈로그 17개는 응답 정상, KOSPI/KOSDAQ은 해당 기준일에서 오래된 관측으로 `stale`. Finance 상태 `partial`은 이 오래된 관측값을 나타내며 내부 KPI/ERP 계산은 유지된다. API에서 발표일·빈티지 자료는 제공하지 않아 과거 발표정보 재구성은 미지원.
+- ERP 통합 회귀 및 Finance 내부 계산 연계 테스트 2건 통과, Python 문법 검사 통과. final-project 백엔드만 기존 run.py/가상환경으로 재시작했고 HTTP 200 및 Uvicorn 시작 로그를 확인했다(부모 PID 32148, 8000 listener PID 31752).
+
+## 2026-12-04 — 6-5 생산·품질 분석
+- 생산 분석에 완료 월별 계획·실적·달성률과 제품별 누계, 양품·불량·재작업·폐기 및 수율·불량률을 추가했다. 품질 수량은 같은 제품·월의 생산수량과 검사 분모가 일치하는 경우만 계산한다. 설비 그룹·월별 계획/가동/비가동 시간 및 가동률, 확정·계획 수요를 구분한 향후 계획을 제공한다.
+- KPI 생산·품질 탭에 6개 핵심 KPI, 월별 계획 대 실적/달성률, 제품별 생산·수율 목표 비교, 수율·불량률 추이, 설비 가동 추이 및 자재 부족 영향 계획을 연결했다. 단위별 생산량을 분리했고 구매·재고 분석의 자재 부족 계산을 재사용했다. 진행 중인 월은 월말 실적에서 제외한다.
+- 2026-12-02 한빛세미텍 ERP v4 검증: 완료 월은 2026-11, 계획 달성률 P01/P02/P03 각각 약 91.75%, 수율 99.11%/98.92%/98.72%, 설비 가동률 84.94%. 제품별 생산계획 부족과 BOM 자재 부족 영향 계획이 응답에 포함된다.
+- 불량 원인 분류, 비가동 원인, 정비 일정, 생산능력 및 OEE 산출용 성능 자료는 ERP v4 원천에 없어 미확보로 표시한다. `people_capex.json`도 확인했으며 부서별 인원·근무시간 및 투자 계획만 있고 설비능력·정비일정은 없다. 진행 월 생산 실적도 미확보다.
+- ERP 통합 회귀 테스트 1건 통과, 원천 기반 데이터 있음·미확보 ProductionAnalysis React SSR 통과, frontend build 성공(기존 대형 번들 경고). final-project 백엔드만 재시작했고 HTTP 200과 시작 로그를 확인했다. 새 8000 listener PID 9292; Finance 및 프런트엔드는 재시작하지 않았다.
+## 2026-12-04 — 6-6 자금·유동성 분석
+- 기존 현금흐름 시나리오 및 외화 민감도 계산을 재사용하고 13주 주별 유입·유출과 유동성 요약(채권·채무 일정, 연체 구간, 대출 상환)을 추가했다. KPI 탭은 확정/기본/투자/외화 시나리오 선택에 맞춰 6개 현금 KPI와 일별·주별 전망을 갱신한다.
+- ERP v4 기준 2026-12-02: 현금 32억원, 최소 운영자금 10억원; 확정 최저 12.98억원, 기본 최저 -24.82억원/추가 필요 34.82억원/운영자금 미달 2027-01-25/현금 부족 2027-01-28; 투자 포함 최저 -29.32억원/추가 필요 39.32억원. 2027-02-10 상환 원금 18억원 및 이자 1,800만원. USD 계획 수취 1,425,500, 확정 지급 280,000.
+- Finance USD/KRW 실제 응답은 1,331.1원(관측 2026-11-19, BOK_ECOS, 기준일 대비 오래된 관측)으로 표시한다. 장부 AR/AP 잔액과 계약 일정은 별도 범위로 구분한다. 당좌비율, 회수·지급 기간, 현금전환주기는 평균 잔액/매출·매입 원천 부족으로 미확보이며, 미제공 만기·상대처 데이터는 생성하지 않는다.
+- ERP 통합 회귀 및 외화 계산 테스트 2건 통과, 정상/미확보 LiquidityAnalysis React SSR 통과, frontend build 성공(기존 번들 크기 경고). 백엔드 수정으로 final-project 8000 서버 재시작 필요하며 서버 반영 확인은 재시작 후 수행한다.
+- 후속 반영: final-project 백엔드 재기동 완료(8000 listener PID 32152, HTTP 200). 로그: `%TEMP%\dayribbon-final-ajb\backend-6-6-20261204-141755-output.log`, `%TEMP%\dayribbon-final-ajb\backend-6-6-20261204-141755-error.log`. ERP 통합 및 외화 시나리오 핵심 테스트 2건 통과; LiquidityAnalysis 정상/미확보 SSR 및 frontend build 통과.
+
+
+## 2026-12-04 — 6-7 KPI 통합 검증 및 완성도 개선
+- 공통 KPI Registry를 analysis context에 추가했다. 각 정의에 ID/표시명/정의/계산 참조/단위/출처/기간/주기/목표 방향/경고 기준/분석 영역/적용 범위와 기업 설정 목표를 연결했다. GENERAL·MANUFACTURING·SEMICONDUCTOR_MANUFACTURING에서 기존 계산 엔진·목표 설정을 재사용하며 공통/제조업 지표를 구분했다.
+- 공통 KPI 카드에 지표별 아이콘과 목표 방향 기반 상태 색을 적용했다. 목표가 없는 카드와 종합 목표 행의 빈 진행 막대를 제거하고, 미확보·일부 확보를 중립/주의 상태로 구분했다. 종합 현황에서 수주 감소, 생산·납기 목표 미달, 고객 집중도 기준 초과 등 확보된 비교 근거만 연결한다.
+- 재무 거래처 월별 구성비와 평가 기간 집중도를 분리했다. 월별 구성비는 파란색으로 표시하며 상위 5개 표시는 전체 분모 집계와 분리했다. 3개월 평가는 2026-09-01~2026-11-30이고 원천 완전성 조건 미달로 위험 판단을 보류했다. 기업 매출 9,991,019,699원, 제품 매출 합계 9,438,345,480원(차이 552,674,219원), 거래처 매출 합계 9,497,915,170원(차이 493,104,529원)을 화면에 표시하고 보정하지 않았다. 정확한 차이 원인은 확인되지 않아 집계 범위 차이 가능성만 안내한다.
+- 판매·수주에 월별 납품 계약 환산액과 준수율 추이, 거래처·제품 수평 비교 및 기간 범위 안내를 보완했다. 구매·재고는 부족일/구매량/단가·비용을 표로 정리하고 M02의 최대 부족 679.5kg, 부족 해소 발주 680kg, 안전재고 회복 총량 759.5kg이 서로 더하는 값이 아님을 명시했다. 생산 수율·불량률 축을 분리했고 설비 추이선 중첩을 안내한다. 유동성은 현금 0 미만/운영자금 미달 구간과 통화·확정/계획별 채권채무 만기·상대처 분포를 시각화했다. Finance 환율 안내를 실제 Finance 관측값 기반으로 수정했다.
+- 실제 ERP v4 기준 2026-12-02 요약 검증: 매출 9,991,019,699원, 영업이익 599,458,797원, 순이익 455,458,797원, 확정 수주잔고 4,293,980,000원, 납기 준수율 100%, 재고자산 578,600,000원, 안전재고 미달 2개, 생산 달성률 약 91.75%, 설비 가동률 약 84.94%, 기본 현금전망 최저 -2,482,000,000원/추가 필요 3,482,000,000원.
+- KPI Registry·ERP 핵심 테스트 2건 통과. 다섯 분석 컴포넌트 모두 실제 원천 응답 및 미확보 상태 React SSR 통과, 기본 전망→확정 거래 선택의 React 이벤트 전환 확인. frontend build 1회 성공(기존 500KB 초과 번들 경고). 인증된 브라우저 화면은 검증하지 않았다.
+
+- 백엔드 반영: final-project 8000만 재시작, 새 listener PID 30764, HTTP 200. stdout/stderr 로그는 `%TEMP%\dayribbon-final-ajb\backend-6-7-20261204-151641-output.log`, `%TEMP%\dayribbon-final-ajb\backend-6-7-20261204-151641-error.log`. Finance(8002) 및 프런트엔드 서버는 재시작하지 않았다.
+
+- 빌드 1회 후 적용한 거래처 확정 수주/잔고 차트 및 주차 범위 문구 보완은 Vite React 렌더링으로 추가 확인했다. DOM 이벤트 검증: 현금 시나리오 기본 전망→확정 거래, 재고 품목 M02 및 확정 수요 선택 통과(테스트 DOM은 차트 크기 0 경고를 출력하므로 실제 브라우저 시각 배치 검증과는 구분).
+
+- 추가 확인: 거래처별 확정 수주 및 잔고 가로 차트, 주차 납기 집계 시작·종료 주 표시를 최종 Vite 렌더링에서 확인했다. React DOM 선택 동작도 기본 전망→확정 거래, M02, 확정 수요 전환을 통과했다.
+
+
+
+## 2026-12-04 6-7 최종 핵심 오류 수정
+- 수주 감소: 월별 확정 수주가 월 합계라 진행 중인 월과 완료 월의 동일 경과기간 비교가 불가능하다. 진행 중인 월의 감소 이슈는 만들지 않고 종합 현황에 당월 누계 수주를 표시한다. 기준월 이전의 완료 월끼리만 감소를 비교한다.
+- 환율 민감도: 로컬 Finance API에서 USD/KRW 1,331.1원(관측일 2026-11-19, 출처 BOK_ECOS, 2026-12-02 기준 13일 경과)을 확인했다. 격리된 인증 summary 조회에도 -10%, -5%, 0%, +5%, +10% 시나리오가 반환됐고 React 필드 연결도 일치했다. 화면에 관측일·출처·경과일·참고 시나리오임을 표시한다. 실제 로그인 브라우저에서 미표시 현상을 재현하지는 못했다.
+- KPI 색상: 확보 상태만으로 정상/주의 색을 부여하지 않도록 분리했다. 일반값과 일부 확보는 중립, 미확보/오류는 회색, 명시 목표 미달·안전재고 미달은 주의, 예상 자재 부족·현금 부족은 위험으로 표시한다.
+- 검증: ERP 스냅샷 및 FX 민감도 테스트 2건 통과, KPI 색상/완료 월 비교 런타임 단언 10개 통과, 프런트엔드 빌드 통과. 백엔드 코드는 수정하지 않아 재시작이 필요 없다. 실제 브라우저 검증은 수행하지 않았다.
+
+
+## 2026-12-04 6-7 delivery schedule chart
+- The confirmed delivery chart now renders every calendar week intersecting the 30-day query window, keeps the existing 30-day backlog ratio unchanged, caps bars at 40px, and labels amounts in KRW (100 million KRW units).
+- Missing weeks are shown as no scheduled delivery only when the sales result is available; otherwise they are labeled unavailable. No order rows or demo amounts are generated.
+- Frontend build passed. Backend/API unchanged; no restart required.
+
+## 2026-12-04 7-1 company external environment analysis
+- Added an authenticated company external-environment endpoint and a company-oriented view reusing the shared Finance provider, cache, timeout and management summary. The page loads a limited set of profile-related indicator series and requests a trade series only after the user selects a catalog option; it does not bulk-load the 1,845 trade series.
+- Profile selection now recognizes configured USD exposure, semiconductor industry, copper foil raw material and country context. HS 8542 is explicitly presented as a broad industry-level candidate, not an exact product/material mapping. Copper benchmark changes remain assumption scenarios separate from ERP purchase costs; fixed-rate loans remain unchanged and refinancing is separately labeled as a one-year reference scenario.
+- Actual local Finance API plus Hanbit Semiconductor ERP v4 request for 2026-12-02 returned HTTP 200. Observed USD/KRW was 1,331.1 KRW/USD from BOK_ECOS on 2026-11-19 (13 days old at the analysis date; stale/reference only). The response included USD 280,000 confirmed payable and USD 1,425,500 planned receivable, with -10%, -5%, 0%, +5%, +10% sensitivity rows. Copper PCOPPUSDM was 14,507.9736 USD/metric ton at 2026-10-01; observed month-over-month change was +0.2413%, with 0/50/100% pass-through scenarios only. KR SME loan market rate was 4.65% (2026-10); KRW 1.8bn principal refinance sensitivity was ±KRW 18m annual interest per ±1 percentage point, without repricing the existing fixed-rate contract.
+- Finance returned 63 economic/industry catalog indicators, selected 37 for this company and loaded 12 series for the page. The 12 observed series were all stale as of 2026-12-02; this is shown as freshness status, not as current data. Trade catalog returned 16 observed choices under broad HS 8542 and country filters; exact company item mapping remains unverified. Finance market-history catalog returned 17 assets; the guide lists 19 supported market series because KOSPI and KOSDAQ are direct-series IDs outside that catalog (both direct series endpoints returned HTTP 200). No Finance project files or database were changed.
+- ERP dashboard snapshot regression and profile-indicator selection tests passed (2 tests). The new page rendered with the actual API payload and unavailable state under React SSR; frontend build passed once. An initial SSR assertion was too strict about response text and was corrected; final render checks passed. No authenticated real-browser validation was performed.
+- Final SSR cell check confirmed the USD 1,425,500 planned receivable appears only under receipts and the USD 280,000 payable only under payments; missing-data rendering also passed. Final frontend build passed (Vite retained its existing >500 KB chunk warning).
+- Backend code changed; final-project backend 8000 was restarted with its existing environment and the external-environment route/response will be checked on the listener. Finance 8002 and frontend server were not restarted.
+- Required follow-up before final validation: improve realistic variation in the ERP demo data and consistency between demo management incidents and the underlying ERP events.
+
+
+## 2026-12-04 7-1 ???? ?? ?? ?? ??
+- ???? ???? ??, ??, ???, ?????, ?????, ???????, ?? ?? ?? ??? 7? ??? ????. ? ??? ?? ???? ?? ??? ????, ??? ?? ?? ???? ????. ?? ??? ??? ?? ??? ??? ?? ? ?? ??? ???. GDP??? ??? ??/??? ???? ???? ??? ??? ????. Finance ?? ??? ??? ?? ??? ?? ?? ???? 5? ?? ?? ??? ???, ???????? ????????? ??? ???? ??? ????. ?? ?? ????? ?? ????? ???? ?? ?? ???? ????. ?? ?? 3? ??? ?? ???? ?? ?? ???? ???.
+- ?? ERP ???? ??? M01? ?? ?? PO-HIST? ?? ??? 30,000,000 KRW/lot??, ?? ?? ?? ?? PO-FUT-WAFER-USD? 8,000 USD/lot??. ??? ?? ??? ?? ?? ? ?? ?? ??? ????, ??? ??????????? ????. ??? ??? ?? ?? ??? ???? ?? ?? ????.
+- ??: ?? `test_authorized_snapshot_default_and_explicit_date` 1? ??. 2026-12-02 ?? Finance ??(12? ???)? ??? ?? ? 5? ?? ? ?? ??? React StrictMode ??? ?? ??. ?? ??? ???????? ????, ?? ??? ?? 1?? ?? ?? 1???? ?? ?? ??? ???? ???. ????? build 1? ??(?? ?? ?? ??). ?? ???? ?? 53.2?, ?? 21.76??? ???? ?? ???? ???.
+- ??? ??? ????. 8000 ??? PID 35832? ??? ? ?? ?? ??? ?? ? ?? ?????. ?? Uvicorn listener PID 17736(?? ?? ???? PID 22840), OpenAPI HTTP 200 ? ?? ? `group` ???? ??? ????. stdout/stderr? `%TEMP%\dayribbon-final-ajb\backend-7-1-final-20261204-175519-output.log` ? `backend-7-1-final-20261204-175519-error.log`? ????. ??? ?? ???? ???? ? ???? ???? ???.

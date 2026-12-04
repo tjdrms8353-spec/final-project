@@ -19,7 +19,7 @@ TEMPLATES = {
     },
     "MANUFACTURING": {
         "name": "제조업 공통",
-        "kpis": ["revenue", "operating_profit", "op_margin", "product_margin",
+        "kpis": ["revenue", "operating_profit", "op_margin", "cash_flow", "product_margin",
                  "production_attainment", "on_time_delivery", "yield", "material_shortage"],
         "analysis_areas": ["finance", "cash_flow", "sales", "purchasing", "inventory", "production", "quality"],
         "external_indicators": ["USD_KRW", "BASE_RATE", "raw_material_prices"],
@@ -27,12 +27,25 @@ TEMPLATES = {
     },
     "SEMICONDUCTOR_MANUFACTURING": {
         "name": "반도체 제조 특화",
-        "kpis": ["revenue", "operating_profit", "op_margin", "product_margin",
+        "kpis": ["revenue", "operating_profit", "op_margin", "cash_flow", "product_margin",
                  "production_attainment", "on_time_delivery", "yield", "material_shortage"],
         "analysis_areas": ["finance", "cash_flow", "sales", "purchasing", "inventory", "production", "quality", "semiconductor_supply_chain"],
         "external_indicators": ["USD_KRW", "BASE_RATE", "SILICON_WAFER", "COPPER", "SEMI_ETF"],
         "news_filters": ["company", "customers", "suppliers", "semiconductor", "supply_chain", "export_control", "policy"],
     },
+}
+
+# Canonical KPI metadata; calculations remain in their existing domain services.
+KPI_REGISTRY = {
+    "revenue": {"name": "매출액", "definition": "완료 재무월 매출", "calculation_ref": "financial_report.revenue", "unit": "KRW", "currency": "KRW", "period": "completed_month", "frequency": "monthly", "goal_key": "monthly_revenue", "direction": "gte", "warning_key": None, "area": "finance", "scope": "common"},
+    "operating_profit": {"name": "영업이익", "definition": "완료 재무월 영업이익", "calculation_ref": "financial_report.operating_profit", "unit": "KRW", "currency": "KRW", "period": "completed_month", "frequency": "monthly", "goal_key": None, "direction": "gte", "warning_key": None, "area": "finance", "scope": "common"},
+    "op_margin": {"name": "영업이익률", "definition": "영업이익 ÷ 매출액", "calculation_ref": "financial_report.operating_margin_percent", "unit": "%", "currency": None, "period": "completed_month", "frequency": "monthly", "goal_key": "operating_margin", "direction": "gte", "warning_key": None, "area": "finance", "scope": "common"},
+    "cash_flow": {"name": "13주 최저 현금", "definition": "선택 시나리오 현금 전망의 최저 잔액", "calculation_ref": "cash_forecast.minimum_balance", "unit": "KRW", "currency": "KRW", "period": "next_13_weeks", "frequency": "weekly", "goal_key": "minimum_operating_cash", "direction": "gte", "warning_key": None, "area": "liquidity", "scope": "common"},
+    "product_margin": {"name": "제품별 수익률", "definition": "제품별 매출 대비 이익률", "calculation_ref": "financial_report.products.margin_percent", "unit": "%", "currency": None, "period": "completed_month", "frequency": "monthly", "goal_key": None, "direction": "gte", "warning_key": None, "area": "finance", "scope": "manufacturing"},
+    "production_attainment": {"name": "생산계획 달성률", "definition": "실제 생산량 ÷ 계획 생산량", "calculation_ref": "production_analysis.attainment_percent", "unit": "%", "currency": None, "period": "completed_month", "frequency": "monthly", "goal_key": "production_attainment", "direction": "gte", "warning_key": None, "area": "production", "scope": "manufacturing"},
+    "on_time_delivery": {"name": "납기 준수율", "definition": "약속일 이내 실제 납품 건수 ÷ 완료 납품 건수", "calculation_ref": "sales_report.delivery_on_time.percent", "unit": "%", "currency": None, "period": "completed_deliveries", "frequency": "monthly", "goal_key": "on_time_delivery", "direction": "gte", "warning_key": None, "area": "sales", "scope": "manufacturing"},
+    "yield": {"name": "생산 수율", "definition": "동일 검사 범위 양품 수량 ÷ 검사 수량", "calculation_ref": "production_analysis.yield_percent", "unit": "%", "currency": None, "period": "completed_month", "frequency": "monthly", "goal_key": "yield", "direction": "gte", "warning_key": None, "area": "quality", "scope": "manufacturing"},
+    "material_shortage": {"name": "안전재고 미달 품목 수", "definition": "안전재고보다 가용 재고가 적은 품목 수", "calculation_ref": "inventory_analysis.safety_shortage_items", "unit": "items", "currency": None, "period": "snapshot", "frequency": "snapshot", "goal_key": None, "direction": "lte", "warning_key": "max_material_shortage_items", "area": "inventory", "scope": "manufacturing"},
 }
 
 GOAL_DEFINITIONS = {
@@ -295,6 +308,15 @@ def build_analysis_context(db: Session, company_id: int):
                      "recommended_id": template_settings["recommended_template_id"],
                      **TEMPLATES[template_settings["template_id"]]},
         "settings": template_settings,
+        "kpi_registry": [
+            {"id": key, **definition,
+             "source": "INTERNAL" if key in {"revenue", "operating_profit", "op_margin", "product_margin"} else "MIXED" if key == "cash_flow" else "ERP",
+             "source_ref": definition["calculation_ref"],
+             "target": template_settings["goals"].get(definition["goal_key"]) if definition.get("goal_key") else None,
+             "warning_threshold": template_settings["risk_thresholds"].get(definition["warning_key"]) if definition.get("warning_key") else None}
+            for key, definition in KPI_REGISTRY.items()
+            if key in TEMPLATES[template_settings["template_id"]]["kpis"]
+        ],
         "data_sources": _internal_sources(db, company, company_id) + _external_sources(db, company_id)
                         + UnconfiguredERPProvider().availability(),
     }

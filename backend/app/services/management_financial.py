@@ -32,7 +32,7 @@ def _origin(rows, company):
     return None
 
 
-def financial_report(db, company, as_of, allow_generated):
+def financial_report(db, company, as_of, allow_generated, concentration_setting=None):
     cutoff = date.fromisoformat(as_of)
     fins = db.query(FinancialMonthly).filter_by(company_id=company.id).order_by(FinancialMonthly.month).all()
     def permitted(row):
@@ -62,7 +62,22 @@ def financial_report(db, company, as_of, allow_generated):
                     for r in products]
     customer_rows = [{"name": r.customer_name, "revenue": r.revenue,
                       "concentration_percent": _ratio(r.revenue, customer_total)} for r in customers]
-    generated = _origin(recent + products + customers, company)
+    setting = concentration_setting or {}
+    periods = {"monthly": 1, "rolling_3_months": 3}
+    count = periods.get(setting.get("period"))
+    months = [f"{(month_index - i) // 12:04d}-{(month_index - i) % 12 + 1:02d}" for i in reversed(range(count or 0))]
+    concentration_rows = [r for r in db.query(CustomerMonthly).filter(CustomerMonthly.company_id == company.id, CustomerMonthly.month.in_(months)).all() if permitted(r)] if months else []
+    totals = {m: sum((Decimal(str(r.revenue)) for r in concentration_rows if r.month == m and r.revenue is not None), Decimal(0)) for m in months}
+    complete = bool(months) and all(m in by_month and by_month[m].revenue is not None and totals[m] > 0 and abs(totals[m] - Decimal(str(by_month[m].revenue))) < Decimal('0.01') and all(r.revenue is not None and r.revenue >= 0 and r.customer_name for r in concentration_rows if r.month == m) for m in months)
+    grouped = {}
+    for row in concentration_rows:
+        if row.revenue is not None and row.customer_name:
+            grouped[row.customer_name] = grouped.get(row.customer_name, Decimal(0)) + Decimal(str(row.revenue))
+    denominator = sum(totals.values(), Decimal(0))
+    concentration = {"period": {"from": months[0] + '-01', "to": _last_day(months[-1]).isoformat()} if months else None,
+                     "status": "available" if complete else "insufficient_data", "threshold": setting.get("value"),
+                     "customers": [{"name": name, "revenue": float(revenue), "concentration_percent": _ratio(revenue, denominator) if complete else None} for name, revenue in grouped.items()]}
+    generated = _origin(recent + products + customers + concentration_rows, company)
     cost_fields = ("raw_material_cost", "labor_cost", "other_cost")
     latest_costs = [getattr(latest, key) for key in cost_fields]
     previous_costs = [getattr(prev, key) for key in cost_fields] if prev else []
@@ -82,7 +97,7 @@ def financial_report(db, company, as_of, allow_generated):
                                       "materials": prev.raw_material_cost, "labor": prev.labor_cost, "other": prev.other_cost} if prev else None,
              "trend": [{"month": r.month, "revenue": r.revenue, "operating_profit": r.operating_profit,
                         "operating_margin_percent": _ratio(r.operating_profit, r.revenue)} for r in recent],
-             "products": product_rows, "customers": customer_rows,
+             "products": product_rows, "customers": customer_rows, "customer_concentration": concentration,
              "current_month_full_period": {"month": pending.month, "revenue": pending.revenue, "status": "period_data_not_completed"} if pending else None}
     return {"company_id": company.id, "metric": "financial_report", "value": value,
             "period": {"from": month + "-01", "to": _last_day(month).isoformat()}, "as_of": as_of,
