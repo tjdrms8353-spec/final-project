@@ -58,7 +58,8 @@ def financial_report(db, company, as_of, allow_generated, concentration_setting=
     customer_total = sum(Decimal(str(r.revenue)) for r in customers if r.revenue is not None)
     product_rows = [{"name": r.product_name, "revenue": r.revenue, "cost": r.cost,
                      "profit": r.revenue - r.cost if r.revenue is not None and r.cost is not None else None,
-                     "margin_percent": _ratio(r.revenue - r.cost, r.revenue) if r.revenue is not None and r.cost is not None else None}
+                     "margin_percent": _ratio(r.revenue - r.cost, r.revenue) if r.revenue is not None and r.cost is not None else None,
+                     "revenue_share_percent": _ratio(r.revenue, sum((Decimal(str(x.revenue)) for x in products if x.revenue is not None), Decimal(0))) if r.revenue is not None else None}
                     for r in products]
     customer_rows = [{"name": r.customer_name, "revenue": r.revenue,
                       "concentration_percent": _ratio(r.revenue, customer_total)} for r in customers]
@@ -82,6 +83,34 @@ def financial_report(db, company, as_of, allow_generated, concentration_setting=
     latest_costs = [getattr(latest, key) for key in cost_fields]
     previous_costs = [getattr(prev, key) for key in cost_fields] if prev else []
     cost_growth = _growth_rate(sum(latest_costs), sum(previous_costs)) if previous_costs and all(x is not None for x in latest_costs + previous_costs) else None
+    profit_bridge = None
+    if prev and all(x is not None for x in (latest.revenue, prev.revenue, latest.operating_profit,
+                                            prev.operating_profit, latest.raw_material_cost,
+                                            prev.raw_material_cost, latest.labor_cost, prev.labor_cost,
+                                            latest.other_cost, prev.other_cost)):
+        revenue_delta = latest.revenue - prev.revenue
+        material_delta = latest.raw_material_cost - prev.raw_material_cost
+        labor_delta = latest.labor_cost - prev.labor_cost
+        other_delta = latest.other_cost - prev.other_cost
+        contributions = {"revenue": revenue_delta, "materials": -material_delta,
+                         "labor": -labor_delta, "other_cost": -other_delta}
+        total_delta = latest.operating_profit - prev.operating_profit
+        contribution_total = sum(contributions.values())
+        profit_bridge = {
+            "previous_month": prev.month, "current_month": latest.month,
+            "previous_operating_profit": prev.operating_profit,
+            "current_operating_profit": latest.operating_profit,
+            "operating_profit_change": total_delta,
+            "contributions": contributions,
+            "reconciliation_difference": total_delta - contribution_total,
+            "reconciles": total_delta == contribution_total,
+            "cost_changes": {name: {"change": delta, "change_percent": _growth_rate(new, old)}
+                             for name, new, old, delta in (
+                                 ("materials", latest.raw_material_cost, prev.raw_material_cost, material_delta),
+                                 ("labor", latest.labor_cost, prev.labor_cost, labor_delta),
+                                 ("other", latest.other_cost, prev.other_cost, other_delta))},
+            "interpretation": "accounting_change_bridge_not_causal_attribution",
+        }
     current_month = cutoff.strftime("%Y-%m")
     pending = next((r for r in fins if r.month == current_month and _last_day(r.month) > cutoff and permitted(r)), None)
     value = {"revenue": latest.revenue, "operating_profit": latest.operating_profit,
@@ -93,10 +122,21 @@ def financial_report(db, company, as_of, allow_generated, concentration_setting=
              "debt_ratio_percent": _ratio(latest.liabilities, equity),
              "current_ratio_percent": _ratio(latest.current_assets, latest.current_liabilities),
              "costs": {"materials": latest.raw_material_cost, "labor": latest.labor_cost, "other": latest.other_cost},
+             "operating_profit_change_bridge": profit_bridge,
              "previous_month_costs": {"month": prev.month, "revenue": prev.revenue, "operating_profit": prev.operating_profit,
                                       "materials": prev.raw_material_cost, "labor": prev.labor_cost, "other": prev.other_cost} if prev else None,
              "trend": [{"month": r.month, "revenue": r.revenue, "operating_profit": r.operating_profit,
                         "operating_margin_percent": _ratio(r.operating_profit, r.revenue)} for r in recent],
+             "trend_position": {
+                 "months": len(recent),
+                 "operating_profit_min": min((r.operating_profit for r in recent if r.operating_profit is not None), default=None),
+                 "operating_profit_max": max((r.operating_profit for r in recent if r.operating_profit is not None), default=None),
+                 "current_operating_profit_percentile": _ratio(
+                     sum(1 for r in recent if r.operating_profit is not None and r.operating_profit <= latest.operating_profit),
+                     sum(1 for r in recent if r.operating_profit is not None)) if latest.operating_profit is not None else None,
+                 "revenue_min": min((r.revenue for r in recent if r.revenue is not None), default=None),
+                 "revenue_max": max((r.revenue for r in recent if r.revenue is not None), default=None),
+             },
              "products": product_rows, "customers": customer_rows, "customer_concentration": concentration,
              "current_month_full_period": {"month": pending.month, "revenue": pending.revenue, "status": "period_data_not_completed"} if pending else None}
     return {"company_id": company.id, "metric": "financial_report", "value": value,

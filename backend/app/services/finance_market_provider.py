@@ -66,6 +66,32 @@ class FinanceMarketProvider:
         except (httpx.HTTPError, ValueError):
             return None, "error"
 
+    def existing_event_analysis(self, start=None, end=None, industry_id=None, event_id=None):
+        """Read Finance's stored event analysis; never invokes its analysis pipeline."""
+        params = {k: v for k, v in {"start": start, "end": end,
+                                    "industry_id": industry_id, "event_id": event_id}.items() if v}
+        pairs = tuple(sorted(params.items()))
+        url = f"{self.base_url}/api/news-sns/industry-trends/external-environment-analysis"
+        try:
+            result, status = _shared_get(url, pairs, self.timeout, int(monotonic() // 60))
+            if status != "available" or not isinstance(result, dict):
+                return {"status": status, "count": 0, "events": []}
+            return {**result, "status": "available"}
+        except (httpx.HTTPError, ValueError):
+            return {"status": "error", "count": 0, "events": []}
+
+    def read_industry_trends(self, section, params=None, latest=False):
+        allowed = {"disclosures", "policy", "news"}
+        if not latest and section not in allowed:
+            return None, "unavailable"
+        path = "industry-trends/latest" if latest else f"industry-trends/{section}"
+        pairs = tuple(sorted((params or {}).items()))
+        url = f"{self.base_url}/api/news-sns/{path}"
+        try:
+            return _shared_get(url, pairs, self.timeout, int(monotonic() // 60))
+        except (httpx.HTTPError, ValueError):
+            return None, "error"
+
     def catalog(self, as_of, company=None, resolve_history=True):
         # Avoid the unfiltered 1,845-series trade catalog; request only economic and industry metadata.
         from concurrent.futures import ThreadPoolExecutor
@@ -94,6 +120,13 @@ class FinanceMarketProvider:
         for row in rows:
             observation_date = row.get("observation_date")
             observed_by_cutoff = bool(observation_date and observation_date[:10] <= as_of)
+            previous_date = row.get("previous_observation_date")
+            if (not observed_by_cutoff and observation_date and previous_date
+                    and previous_date[:10] <= as_of and row.get("previous_value") is not None):
+                row = {**row, "value": row["previous_value"], "observation_date": previous_date,
+                       "previous_value": None, "previous_observation_date": None}
+                observation_date = previous_date
+                observed_by_cutoff = True
             if not observed_by_cutoff:
                 detail = prior_points.get(row.get("indicator_id"), {})
                 prior = detail.get("latest")
@@ -355,8 +388,8 @@ class FinanceMarketProvider:
                 "hs_code_confidence": "broad" if broad_default else "configured",
                 "hs_code_reason": "업종 기반 HS 4단위 범위이며 기업별 제품·원자재의 정확한 분류가 아님" if broad_default else "기업 설정 또는 프로필에서 확인한 HS 코드"}
 
-    def trade_catalog(self, company):
-        selection = self.profile_trade_selection(company)
+    def trade_catalog(self, company, *, selection=None):
+        selection = selection or self.profile_trade_selection(company)
         if not selection["requested_hs_codes"] or not selection["country_codes"]:
             return {"status": "unavailable", "items": [], "selection": selection,
                     "reason": "관련 HS 품목 또는 주요 교역국 설정이 없어 관세 시계열을 선택하지 않음"}
@@ -367,19 +400,22 @@ class FinanceMarketProvider:
         return {"status": status, "items": payload.get("items", []) if payload else [],
                 "selection": selection, "source": "Korea Customs Service", "generated_data": False}
 
-    def exchange_rate(self, pair, as_of):
+    def exchange_rate(self, pair, as_of, observation=None):
         parts = pair.split("/")
         if len(parts) != 2 or any(len(part) != 3 for part in parts):
             return {"value": None, "currency_pair": pair, "as_of": as_of,
                     "observed_at": None, "source": None, "status": "unavailable"}
         base_currency, quote_currency = (part.upper() for part in parts)
         # Finance exposes currency pairs as economic indicator IDs such as USD_KRW.
-        series = self.series(f"{base_currency}_{quote_currency}", as_of)
+        if observation and observation.get("value") is not None and observation.get("observation_date"):
+            series = {**observation, "latest": {"time": observation["observation_date"], "value": observation["value"]}}
+        else:
+            series = self.series(f"{base_currency}_{quote_currency}", as_of)
         point = series.get("latest")
         age_days = ((date.fromisoformat(as_of) - date.fromisoformat(point["time"][:10])).days
                     if point else None)
         return {"value": point.get("value") if point else None, "currency_pair": pair,
-                "unit": f"{quote_currency} per {base_currency}", "source_unit": series.get("unit"), "as_of": as_of,
+                "unit": f"{quote_currency} per {base_currency}", "source_unit": series.get("source_unit") or series.get("unit"), "as_of": as_of,
                 "observed_at": point.get("time") if point else None,
                 "source": series.get("source"), "frequency": series.get("frequency"),
                 "age_days": age_days, "status": series.get("status", "unavailable")}

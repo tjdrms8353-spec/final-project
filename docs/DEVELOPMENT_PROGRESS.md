@@ -7,6 +7,15 @@
 
 - 완료: 20 / 20단계 — 이후 Phase A~E(정식 전환)는 `DEVELOPMENT_PLAN.md` 참조
 
+## 2026-12-07 금융·경제 지표 문구 및 조회 성능
+
+- `CompanyExternalAnalysis.jsx`의 제목·설명·버튼·분석 카드·상태 문구와 `management_analysis.py`의 권한 오류 문구를 UTF-8 한글로 복구했다. `Finance.jsx`에서 종합 화면 상세 버튼을 기존 탭에 연결했다.
+- `management_analysis.py`, `management_analysis` 라우터, `finance_market_provider.py`, `external_environment_analysis.py`에서 저장된 최신·직전 관측값과 기준일을 사용한다. 이번 기준일의 최초 종합 조회는 Finance 호출 3건에서 2건으로 줄었다. 기본 기준일과 명시 기준일이 같은 경우 외부환경 캐시 키를 공유한다. 내부 KPI는 기존 30초 캐시를 사용하며, 무역 탭은 같은 종합 분석을 재사용하고 카탈로그와 시계열을 병렬 조회한다. 일부 상세 조회 실패 시에도 카탈로그 관측값과 관측일을 표시한다.
+- 2026-12-02 기준 실서버 HTTP 응답(수정 전 8000 직접 / 수정 후 5174 프록시를 통한 브라우저): 종합 최초 4.251초 → 2.155초, 경제·산업 15.515초 → 15.397초, 수출입·공급망 8.484초 → 7.389초. 수정 후 외환 4.046초, 원자재 3.006초, 금리·금융 5.538초. 8000 직접 캐시 조회는 종합 0.126초, 무역 상세 0.052초였다.
+- Edge의 최초 페이지 이동부터 제목 표시까지 1.076초, 핵심 카드 표시까지 3.274초. 상세 탭 5개 재선택은 0.025~0.090초였으며 추가 요청은 0건이었다. 브라우저 외부환경 API 요청은 종합 1건과 상세 5건이었다. 5개 탭과 종합 화면의 한글 표시를 확인했다.
+- 남은 병목은 Finance 8002의 첫 시계열 조회다. `/api/finance/official-events/indicators/USD_KRW/series` 단독 2.493초, `/api/finance/official-events/trade/catalog`(HS 8542, 6개국, 수출입) 단독 2.001초. `/api/finance/official-events/indicators/{id}/series`에 GDPC1, NGDPRXDCCNA, KOSIS_SEMI_PRODUCTION_INDEX_SA, KOSIS_SEMI_SHIPMENT_INDEX_SA, KOSIS_SEMI_INVENTORY_INDEX_SA, KOSIS_SEMI_CAPEX_PLAN 6건을 동시 요청하면 각 13.869~13.880초였다. 기본 화면 최초 0.5초 및 상세 최초 3초 목표는 미달했다.
+- ERP 회귀 `test_authorized_snapshot_default_and_explicit_date` 1건과 Vite 빌드 1회 통과(기존 번들 크기 경고). final-project 백엔드 8000만 재시작하여 PID 20120에 반영했다. 프런트엔드는 기존 5174 Vite로 확인했다. Finance 프로젝트 파일이나 프로세스는 조작하지 않았다.
+
 ## 완료된 단계 (1~15)
 
 | 단계 | 내용 | 검증 |
@@ -719,3 +728,192 @@
 - ?? ERP ???? ??? M01? ?? ?? PO-HIST? ?? ??? 30,000,000 KRW/lot??, ?? ?? ?? ?? PO-FUT-WAFER-USD? 8,000 USD/lot??. ??? ?? ??? ?? ?? ? ?? ?? ??? ????, ??? ??????????? ????. ??? ??? ?? ?? ??? ???? ?? ?? ????.
 - ??: ?? `test_authorized_snapshot_default_and_explicit_date` 1? ??. 2026-12-02 ?? Finance ??(12? ???)? ??? ?? ? 5? ?? ? ?? ??? React StrictMode ??? ?? ??. ?? ??? ???????? ????, ?? ??? ?? 1?? ?? ?? 1???? ?? ?? ??? ???? ???. ????? build 1? ??(?? ?? ?? ??). ?? ???? ?? 53.2?, ?? 21.76??? ???? ?? ???? ???.
 - ??? ??? ????. 8000 ??? PID 35832? ??? ? ?? ?? ??? ?? ? ?? ?????. ?? Uvicorn listener PID 17736(?? ?? ???? PID 22840), OpenAPI HTTP 200 ? ?? ? `group` ???? ??? ????. stdout/stderr? `%TEMP%\dayribbon-final-ajb\backend-7-1-final-20261204-175519-output.log` ? `backend-7-1-final-20261204-175519-error.log`? ????. ??? ?? ???? ???? ? ???? ???? ???.
+
+## 2026-12-07 금융·경제 지표 UI 마무리
+
+- 상위 3개 메뉴와 상세 화면 내부 5개 메뉴를 구성했다. 종합 화면에 외화 노출, 동박·구리 조달, 대출 금리, 산업 생산·출하·재고 확인 항목을 표시한다.
+- 상세 화면에서 핵심 지표 중복 카드를 없애고 확보된 관측 시계열만 2열로 표시한다. 환율 차트 축 범위, 원자재 민감도 원·만원·억원 단위 및 계획 수취 상태 한글명을 적용했다.
+- 일반 시장 탐색은 API 카탈로그 메타데이터에서 무역 분류와 관세청 출처를 제외하며, 전용 무역 조회는 유지한다. 중국 GDP 명칭·실질/명목 원천 메타데이터는 이번 변경에서 원천 정의를 바꾸지 않았다.
+- 화면 렌더링·회귀 테스트·빌드 결과는 아래 검증 후 기록한다. Finance 원천 카탈로그의 분류별 실건수와 중국 GDP 정의는 독립 재조회 검증이 남아 있다.
+
+## 2026-12-07 7-2-1 AI 분석 Context 데이터 준비
+
+- 수정 파일: `backend/app/services/ai_analysis_context.py`(신규), `backend/app/routers/management_analysis.py`, `backend/tests/test_ai_analysis_context.py`(신규). 인증·활성 기업 소속을 확인하는 `GET /api/management-analysis/ai-context?as_of=...`를 추가했다. 기존 30초 내부 분석 및 5분 Finance 캐시, Finance 상세·무역 지연 조회를 재사용한다. AI 호출·프롬프트·UI는 구현하지 않았다.
+- Context는 기업 프로필, 설정 목표·위험 기준, KPI registry 및 기존 분석값을 근거 ID·출처·상태·시연 여부·관측/계산 구분과 함께 담는다. ERP 원본 그룹 행과 전체 Finance 시계열은 제외하고 일정·재고 시나리오를 핵심 관측·합계·가까운 일정으로 축약한다. Finance 상태와 내부 분석 상태를 분리하며, 뉴스·공시·경제정책은 미연동 상태다. 기업 외부 AI 허용 설정은 Context에 보존한다.
+- 한빛세미텍 v4, 기준일 2026-12-02 실제 응답 HTTP 200. 구성시간 1.002초(캐시가 활성화된 실서버 측정), JSON 145,368바이트. 매출 9,991,019,699원, 영업이익 599,458,797원, 영업이익률 6.00%, 월매출 목표 10,000,000,000원. 확인 현금 시나리오 최저 잔액 1,298,000,000원(2027-02-10), 부족액 0원. 동박 M02 계획 수요 포함 부족일 2026-12-28, 필요 발주량 680 lot. 대출 원금 1,800,000,000원. USD 확정 지급 280,000(2027-02-19), 계획 수취 1,425,500(2027-02-18). USD/KRW 1,331.1(2026-11-19, BOK_ECOS), 구리 14,507.97 USD/metric ton(2026-10-01, FRED), 중소기업 대출금리 4.65%(2026-10-01, BOK_ECOS). 반도체 생산·출하·재고·설비투자와 KOSIS 수출입 관측 포함. 외부 지표는 전부 관측주기 기준 stale 상태로 응답되어 상태와 관측일을 유지한다. 영역 상태는 매출 partial, 영업 및 주문 available, 구매·재고·생산·유동성·외화·통합영향 및 외부환경 partial이었다.
+- 기업별 HS/교역국으로 필터한 무역 전용 관측 16건이 포함됐다. 원천이 불명확한 NGDPRXDCCNA는 실질·명목 해석을 유보하고 source definition 확인 필요 상태로 표기한다. 원본 행을 제외한 Context에도 상세 일정 및 재무 추세로 인해 145KB가 포함되어 후속 AI 토큰 적합성은 별도 검토가 남았다. Finance 연결 장애 상황은 단위 Context 테스트로 unavailable 처리와 내부 데이터 보존을 검증했으며, 실제 Finance 장애를 유도하는 검증은 하지 않았다.
+- ERP 핵심 회귀 테스트 1건과 Context 검증 테스트 1건 통과. final-project 백엔드 8000을 재시작하고 새 listener에서 실제 Context HTTP 200 및 payload를 확인했다. 프런트엔드 빌드 및 수정은 범위 밖이라 수행하지 않았다.
+
+## 2026-12-07 7-2-1 최종 수치·Context 검증
+
+- 실제 Context와 같은 기준일의 기존 summary를 대조했다. confirmed 최저 잔액 1,298,000,000원(2027-02-10), 부족 없음, 최소 목표 미달 없음, 추가 유동성 0원. base 최저 -2,482,000,000원(2027-02-28), 최초 부족 2027-01-28, 목표 미달 2027-01-25, 추가 유동성 3,482,000,000원. investment 최저 -2,932,000,000원(2027-02-28), 최초 부족 2027-01-25, 목표 미달 2027-01-18, 추가 유동성 3,932,000,000원. 수치는 기존 계산 결과와 일치했다.
+- Context에 위 현금 시나리오 3개 모두와 잔액·일자·부족일·목표 미달일·필요 유동성이 포함된 것을 확인했다. 시나리오 식별 및 가정 설명이 빠져 있어 기존 `cash_forecast` 분기와 일치하는 설명만 추가했다. 신규 계산은 없다.
+- 재고 Context의 동박 M02는 단위 kg, 계획 포함 필요량 680kg, 최초 부족 2026-12-28, 최대 부족량 679.5kg으로 summary와 일치한다. 웨이퍼 M01은 lot, 에폭시 M03은 kg로 전달되어 발주 단위 혼용은 없었다. 앞선 680 lot 표기는 보고서 단위 오류이며 Context 오류가 아니다.
+- 실제 Context 145,215바이트의 evidence 영역별 JSON 크기: financial 3,773, sales 8,247, order_backlog 287, purchasing 1,885, inventory 3,999, production 11,119, liquidity 9,091, foreign_exposure 1,415, integrated_impacts 220, cash_flow 13,851, external_environment 78,664바이트. 상세 근거 보존을 위해 이번에는 축약하지 않았다. 외부환경은 무역 선택 목록·지표 메타데이터가 큰 영역이며, 이후 AI 호출 시 근거 ID를 유지한 핵심 필드만 선택해 전달하고 상세 영역은 필요할 때 조회하는 방식이 적절하다. 동일한 수취·지급 일정이 3개 현금 시나리오에 반복 포함되는 중복도 확인했다.
+- Context 시나리오 가정 설명만 보완했다. final-project 백엔드 8000을 재시작한 뒤 실제 한빛세미텍 응답을 재확인했다. 원자재 단위는 이미 맞아 수정하지 않았다.
+
+## 7-2-2 AI 종합 경영 분석 엔진
+
+- 수정 파일: `backend/app/services/executive_analysis.py`(신규), `backend/app/routers/management_analysis.py`, `backend/tests/test_executive_analysis.py`(신규). Context 계약은 유지하며 AI 입력용 별도 optimizer에서 세 현금 시나리오를 보존하고 반복 일정을 공통 영역으로 이동한다. JSON 결과 스키마와 모든 `evidence_ids`를 서버에서 검증한다.
+- `POST /api/management-analysis/ai-analysis?as_of=YYYY-MM-DD&reanalyze=false`는 명시 요청과 쓰기 권한을 요구하고, `GET /api/management-analysis/ai-analysis?as_of=YYYY-MM-DD`는 같은 기업 결과만 반환한다. 기존 LLM 설정·사용량 예산 및 `llm_provider` API client, 기업별 `AnalysisResult` 저장을 재사용한다. Context hash·프롬프트 버전으로 결과를 재사용하며 명시 재분석이 가능하다.
+- 한빛 실 Context의 `external_ai_allowed=false`; 런타임 LLM endpoint/model/key 설정도 미구성으로 확인했다(비밀값은 출력하지 않음). 따라서 실제 AI 호출, 모델·토큰·비용·응답시간 측정 및 결과 JSON 파일 생성은 수행하지 않았다. API는 권한 설정을 임의 변경하지 않고 호출 전에 거부한다. 실제 분석 응답 및 전략 타당성 검증은 미완료다.
+- 입력 Context 크기는 기존 145,463바이트였고 optimize 대상 중복 일정을 분리한다. 최적화 입력 정확 크기/토큰 수는 LLM 미호출로 미측정이다. 비용 데이터도 미확보다.
+- optimizer 및 evidence 참조 검증 테스트 1건 통과. LLM 허용 설정이 없어 실제 LLM 호출 없음. final-project 백엔드만 재시작했으며 새 listener의 OpenAPI에서 경로를 확인하고 명시 실행 요청이 HTTP 403으로 안전 차단됨을 확인했다.
+
+## 2026-12-07 7-2-2-B AI 경영 분석 보고서 표준 반영
+
+- 수정 파일: `backend/app/services/executive_analysis.py`, `backend/tests/test_executive_analysis.py`. 기존 Context optimizer, LLM client 호출, API 경로, AnalysisResult 저장 필드와 기업별 캐시 흐름은 유지했다. 응답 모델과 한국어 생성 지침을 6개 영역(`executive_summary`, `key_issues`, `integrated_analysis`, `outlook`, `strategies`, `evidence_and_limits`)으로 개정했다. KPI 6개 이하·이슈 최대 3개, 사실과 원인 가설 구분, 데이터·거래·시나리오 구분, CEO 결정, 전략 제약·상호작용과 근거를 반영한다.
+- 서버는 추가 필드, 유효하지 않은 근거 ID, 잘못된 요약/전략 이슈 연결 및 현금 시나리오 참조를 거부한다. 기존 `analysis` 저장 키와 API 경로를 유지했다. 표준 버전 `AI_MANAGEMENT_REPORT_STANDARD.v1.0`, 프롬프트 버전 `7-2-2-B.1`을 저장하고 캐시 조건에도 포함해 구버전 결과를 새 보고서 캐시로 재사용하지 않는다.
+- 검증: `backend/.venv`에서 `pytest -q tests/test_executive_analysis.py` 1건 통과. 시스템 Python 첫 시도는 SQLAlchemy 미설치로 수집에 실패했지만 프로젝트 가상환경에서 통과했다. 실제 LLM 호출은 하지 않았다. 새 모델의 실제 응답 품질과 실 API 결과 검증은 미완료다.
+- 설정 확인(비밀값 미출력): `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`은 현재 미설정이다. 기존 client는 OpenAI 호환 Chat Completions 방식으로 `{LLM_BASE_URL}/chat/completions`를 호출한다. 모델은 `LLM_MODEL`; timeout `LLM_TIMEOUT_SEC`(기본 90초), 재시도 `LLM_MAX_RETRIES`(기본 1회, 기존 일반 분석 경로), 월 토큰 예산 `LLM_MONTHLY_TOKEN_BUDGET`(기본 0=제한 없음)이다. 별도 추론 강도 설정은 없고 AI 분석 요청의 temperature는 0.2로 고정돼 있다. 프로젝트 루트 `.env` 또는 프로세스 환경에 설정한 뒤 백엔드를 재시작해야 한다.
+- 한빛세미텍 외부 AI 허용은 기존 기록상 꺼져 있다. 권한 있는 사용자 확인 후 `PUT /api/company`에 `{"allow_external_ai": true}`를 보내야 한다. 이번 셸 DB 조회에서는 한빛 레코드를 찾지 못해 현재 토글을 다시 확인하지 못했다. 설정 완료 후 서버 재시작, `GET /api/management-analysis/ai-context?as_of=...` 확인, 사용자의 명시 실행 요청에 따른 `POST /api/management-analysis/ai-analysis?as_of=...` 1회 호출, 저장 결과와 토큰 사용량 확인이 남아 있다. 이번에는 환경설정과 권한을 바꾸지 않았고 API 키 등 비밀정보도 출력·기록하지 않았다.
+- final-project 백엔드만 PID 34628로 시작했고 `http://127.0.0.1:8000/openapi.json` HTTP 200을 확인했다. LLM 설정과 Hanbit 토글이 준비되지 않아 실제 LLM 검증은 7-2-2-C 후속 작업으로 남는다.
+
+## 2026-12-07 7-2-2-C 월간 AI 경영 보고서 전용 모델
+
+- 수정 파일: `backend/app/services/executive_analysis.py`, `backend/app/services/llm_provider.py`, `backend/app/routers/management_analysis.py`, `backend/tests/test_executive_analysis.py`. 월간 AI 보고서 호출에만 `gpt-6.2-sol`, `reasoning_effort=medium`, `max_completion_tokens=16384`, 300초 timeout을 지정했다. Chat Completions client의 timeout 인자는 선택값이고 기존 호출의 기본 timeout 동작은 유지한다. GPT-6.2 문서에 따라 temperature/top_p/logprobs/top_logprobs는 제외했다.
+- 보고서 문서 버전 `AI_MANAGEMENT_REPORT_STANDARD.v1.1`과 엔진 스키마 `1.0`을 별도로 기록한다. 모델과 추론 강도를 캐시 정체성 및 조회 조건, AnalysisResult 상세, 사용량 로그, POST 응답에 포함해 다른 설정의 결과를 재사용하지 않는다. 보고서 경로는 `LLM_MODEL` 미설정이어도 API key와 base URL이 있으면 실행 준비를 통과한다. 다른 AI 기능의 기본 모델·timeout은 유지한다.
+- 테스트: `backend/.venv`에서 `tests/test_executive_analysis.py` 1건 통과. 요청 payload의 전용 모델·추론 강도·출력 한도·비지원 파라미터 부재 및 `LLM_MODEL` 빈 설정 허용을 확인했다. 테스트용 임의 설정은 프로세스 메모리에서만 사용했다. 실제 LLM 호출 및 기업 권한 변경은 하지 않았다.
+- 실제 실행에 필요한 `.env` 항목은 기존 프로젝트 루트의 `LLM_API_KEY`, `LLM_BASE_URL`이다. 월간 보고서는 `LLM_MODEL`을 사용하지 않는다. 한빛세미텍 설정 경로는 **설정 > 기업 설정 > 외부 AI 분석 사용 허용**이며 이번에는 바꾸지 않았다.
+- 백엔드 수정 후 final-project 백엔드만 재시작하고 포트 8000의 OpenAPI 응답을 확인했다. Finance와 프런트엔드는 변경·재시작하지 않았다.
+ 
+## 2026-12-07 7-2-2-C 최초 실제 월간 AI 보고서 사전 확인
+
+- 기존 로그인 API 인증은 성공했으며 OWNER 권한의 활성 기업은 (데모) 한빛세미텍으로 확인했다. 기업 API의 `allow_external_ai` 값은 `false`였다.
+- 외부 AI 사용 설정을 변경하지 않았다. 권한 검증이 AI 호출 전에 차단하므로 LLM 호출은 0회이며, Context/토큰/응답 시간은 생성되지 않았다. AnalysisResult 저장 및 요청된 JSON/Markdown 보고서 파일도 생성하지 않았다.
+- 프로젝트 루트 `.env`에는 LLM API 키와 접속 주소가 설정되어 있지만 파일 수정 시각이 현재 백엔드 프로세스 시작 시각보다 늦다. 활성 프로세스는 해당 설정을 로드하지 않았을 수 있어, 권한이 허용된 후에는 final-project 백엔드를 재시작한 다음 재실행해야 한다. 비밀값은 기록하지 않았다.
+- 다음 단계: 기업의 외부 AI 허용을 관리 화면에서 명시적으로 켠 뒤 백엔드를 재시작하고, 2026-11 실적/2026-12-02 기준으로 기존 API를 통한 단일 분석을 실행한다. 
+## 2026-12-07 7-2-2-C 최초 실제 월간 AI 보고서 실행 시도
+
+- 인증된 OWNER의 활성 기업은 (데모) 한빛세미텍이며, 현재 `allow_external_ai=true`임을 확인했다. 이미 허용 상태여서 이번 실행에서 설정 변경 API를 호출하지 않았다.
+- 프로젝트 루트 `.env`의 API 키/접속 주소는 설정되어 있고 직접 OpenAI endpoint로 확인했다. 백엔드는 해당 파일 갱신 후 final-project 포트 8000에서 재시작했고 OpenAPI HTTP 200을 확인했다. 일반 `LLM_MODEL`은 미설정 상태다. Finance 백엔드는 재시작하지 않았다.
+- ERP v4.0.0 스냅샷 및 분석 기준일은 2026-12-02, 재무 실적 기간은 2026-11-01~2026-11-30이다. Finance는 부분 확보(12개 지표; BOK_ECOS/FRED/KOSIS), 무역 상태는 available이다.
+- 기존 `POST /api/management-analysis/ai-analysis?as_of=2026-12-02&reanalyze=true`를 1회 호출했으나 502 `TypeError`로 실패했다. 원인은 실제 ERP v4 Context에 포함된 `Decimal` 값을 `executive_analysis.optimize_context`가 `json.dumps`에서 직렬화하지 못하는 것이다(`Object of type Decimal is not JSON serializable`). 이는 LLM 요청 전 단계에서 발생했다.
+- 실제 LLM 요청 0회, AnalysisResult/LlmCall 저장 0건, 입력/출력/추론 토큰 및 AI 응답시간 없음, 비용 $0. 보고서 JSON/Markdown 파일은 생성되지 않았다. 오류 확인 후 재호출하지 않았다.
+- 미완료: Context 직렬화에 대한 최소 코드 수정 승인 후 기존 API를 통해 실제 분석 1회를 다시 실행하고 산출물을 저장해야 한다. 이번 요청의 코드 수정 금지 조건에 따라 소스는 변경하지 않았다.
+## 2026-12-07 7-2-2-C Decimal 수정 후 실제 보고서 실행
+
+- Decimal 직렬화는 Decimal을 고정 소수점 문자열로 보존하도록 전용 처리했고, Context 입력 및 해시에 동일 JSON 문자열을 사용한다. 관련 테스트 1건 통과.
+- 사용자가 재시작한 final-project 백엔드에 API 요청을 보내 수정된 직렬화 경로가 실제 실행됨을 확인했다. ERP v4.0.0 / 스냅샷 2026-12-02, 실적 2026-11-01~2026-11-30. Finance 부분 확보(12개 관측값), trade available.
+- 실제 LLM 호출은 1회였다. 응답이 기존 ExecutiveAnalysis 스키마 검증에서 실패했다: 32개 validation errors, 첫 오류는 executive_summary.key_kpis[0]가 문자열이어야 하나 객체로 반환된 것. 자동 재호출은 하지 않았다.
+- AnalysisResult 성공 저장 및 JSON/Markdown 보고서 생성은 없었다. 실패 로그 지연시간 114,760ms. 검증 실패로 현재 서버는 토큰 사용량을 저장하지 않아 입력/출력/추론 토큰, 입력 bytes, API 비용은 확인 불가하며 추정하지 않았다.
+- 미완료: 유효한 6개 영역 보고서 및 요청 산출물. 이번 범위상 프롬프트/스키마 수정 및 추가 호출은 하지 않았다.
+## 2026-12-07 7-2-2-C AI 보고서 구조화 응답 및 원문 보존 안정화
+
+- 기존 Pydantic `ExecutiveAnalysis`에서 Chat Completions Structured Outputs의 strict JSON Schema를 생성해 요청에 전달한다. 서버 검증도 동일 Pydantic 모델을 사용한다. Chat Completions의 `json_schema` strict 방식을 사용하며 모델/추론은 gpt-6.2-sol/medium으로 유지한다. 공식 제약에 맞춰 객체는 추가 속성을 금지하고 모든 모델 필드를 요구한다.
+- 기존 실패 원인인 KPI 문자열/객체 불일치를 KPI 구조 객체(name, value, unit, status, evidence_ids)로 통일해 세부 정보를 보존한다. 스키마 버전 1.1 및 프롬프트 버전 7-2-2-C.1로 캐시 격리.
+- 검증 전에 raw content, usage, finish_reason, response time, model/reasoning, company/context hash, report/schema/prompt 버전을 `backend/data/executive_analysis_responses/{company_id}/{context_hash}.json`에 원자 저장한다. 해당 경로는 기존 .gitignore의 backend/data 제외 규칙을 따른다. 실패 시 전체 검증 오류를 파일에 추가하고 LlmCall에도 실제 prompt/completion token 및 응답 시간을 기록한다. 검증 실패 원문은 정상 보고서 API로 반환하지 않는다.
+- `revalidate_archived_response(company_id, context_hash, context)`가 동일 기업/Context 저장본만 찾아 추가 LLM 호출 없이 현재 검증기를 다시 실행한다.
+- 검증: `tests/test_executive_analysis.py` 1건 통과. 요청 JSON Schema가 Pydantic 응답 스키마와 일치하고 strict 설정, 원문 저장, usage/finish reason 보존, 저장본 재검증을 확인했다. 실제 LLM 호출 없음.
+- 백엔드 재시작/실제 반영 확인은 이번 기록 시점에 진행 중이다.
+## 2026-12-07 7-2-2-C Structured Outputs 및 응답 보존 후속 마무리
+
+- 요청 스키마는 `ExecutiveAnalysis.model_json_schema()`에서 생성하고 strict `json_schema`로 보낸다. 서버 Pydantic 검증과 동일한 모델을 사용한다. GPT-6.2 Sol Chat Completions 및 Structured Outputs 지원은 공식 문서 기준으로 확인했다. 지원 제약은 strict 객체의 `additionalProperties=false`, 스키마의 필수 필드, 지원되는 JSON Schema subset에 맞춘다.
+- KPI는 기존 요약 정보를 유지하는 구조 객체(name/value/unit/status/evidence_ids)다. 검증 실패 원문은 기업 ID와 Context hash별 ignored `backend/data` 경로에 저장하고 usage, finish_reason, model/reasoning, latency, 표준/스키마/프롬프트 버전을 함께 보존한다. 전체 Pydantic 오류도 archive에 기록하며 LlmCall에 사용량과 오류를 기록한다.
+- `revalidate_archived_response`로 저장 응답을 추가 LLM 호출 없이 검증할 수 있다. 기업 경로와 Context hash를 확인한다.
+- 핵심 테스트 `test_executive_analysis.py` 1건 통과: request schema-Pydantic schema 동등성, strict 설정, KPI 객체, archive metadata 보존, 원문 재검증.
+- 실제 LLM 호출 없음. 백엔드 반영 확인은 미완료: start-local 실행이 Windows CIM 프로세스 조회 권한 오류(`액세스가 거부되었습니다`)를 반환해 재시도하지 않았다. OpenAPI HTTP 200은 응답했지만 실행 프로세스가 이번 수정 코드를 로드했는지는 확인하지 못했다. 사용자가 final-project 백엔드를 직접 재시작한 뒤 반영 여부를 확인해야 한다.
+## 2026-12-07 실제 월간 AI 보고서 요청 결과 (Structured Outputs 적용)
+
+- OWNER 인증 및 (데모) 한빛세미텍 외부 AI 허용 상태를 확인했다. 분석 대상 재무기간 2026-11-01~2026-11-30, 기준일/ERP v4.0.0 스냅샷 2026-12-02, Finance partial 12개 지표, trade available.
+- Structured Outputs 적용 경로로 실제 GPT-6.2 Sol / medium 요청 1회. 응답 종료 상태 `stop`, 응답 107,937ms. 입력 토큰 46,807(캐시 0, cache-write 46,804), 출력 8,833, 추론 64.
+- 검증 실패 원문 및 usage/finish_reason/model/reasoning/Context hash/schema·prompt 버전이 `backend/data/executive_analysis_responses/1/414630cc738d5fcdf685a33e7b209f7bb20a2f13bd94d1ab5ff07e78e5a98276.json`에 보존됐다. 전체 오류: `ValueError: Outlook references an unknown cash-flow scenario.`
+- 세부 원인: 응답 outlook.scenario_refs에 `cash_flow_with_fx.base`, `inventory.all_planned`, `inventory.confirmed`가 포함됐으나 검증기는 현금흐름 키 `confirmed`, `base`, `investment`만 허용한다. 누락 현금 시나리오를 생성하지 않았고 추가 호출하지 않았다.
+- LlmCall 오류 로그에는 실제 토큰과 107,966ms가 기록됐으며, 정상 AnalysisResult는 저장되지 않았다. 사용량 기준 공개 Standard 가격 추정은 약 USD 0.205346 (input $2/M, cache-write $2.50/M, output $10/M). API는 input_bytes를 archive에 포함하지 않아 Context 바이트 크기는 확인 불가.
+- 보고서 검증 실패로 `docs/validation/AI_MANAGEMENT_REPORT_HANBIT_20261202.json/.md`는 생성되지 않았다. 실제 LLM 호출 1회, 추가 호출 0회.
+## 2026-12-07 7-2-2-C 보존 AI 응답 시나리오 검증 및 보고서 복구
+
+- 실제 입력 Context에서 `cash_flow` 시나리오는 confirmed/base/investment, `external_environment.value.impacts.cash_flow_with_fx` 시나리오는 confirmed/base, 각 inventory item은 confirmed/all_planned를 제공함을 확인했다. AI 응답 참조는 모두 실제 Context에 존재했다. 검증은 현금흐름 plain ref와 FX/inventory qualified ref를 분야별로 구분한다. 미존재/미수식 ref는 차단한다.
+- 보존 archive context hash와 재구성된 실제 Context hash가 일치했다. 기존 원문을 추가 LLM 호출 없이 재검증해 스키마, 근거 ID, 시나리오 참조 검증을 통과시켰다. AnalysisResult id 40을 기존 모델/저장 경로에 저장했고 archive에 revalidation_status=passed를 기록했다.
+- 실제 호출은 과거 1회뿐이며 이번 복구 추가 호출은 0회. Model gpt-6.2-sol/medium, input 46,807 tokens, output 8,833, reasoning 64, Context 133,495 bytes, AI response 107,937ms, finish_reason=stop. Public Standard rates/cache-write usage 기준 예상 비용 USD 0.205346.
+- 실제 응답 전문 기반 JSON 및 Markdown을 생성했다: `docs/validation/AI_MANAGEMENT_REPORT_HANBIT_20261202.json`, `docs/validation/AI_MANAGEMENT_REPORT_HANBIT_20261202.md`. 보고서 JSON roundtrip 및 Markdown 핵심 본문 포함을 확인했다. Finance 부분 확보 12개 지표, trade available 상태는 Context 유지.
+- 테스트는 `test_executive_analysis.py` 1건 통과. 서버 재시작/LLM 호출 없음.
+## 2026-12-07 7-2-2-D 실제 입력 자료 확보
+
+- AI_REPORT_CONTEXT 파일은 기존 ERP/Finance 및 동일 설정으로 최적화 Context를 재구성했다. archive Context hash와 일치해 실제 입력 바이트와 동일함을 확인했다. Context UTF-8 bytes=137,762.
+- AI_REPORT_PROMPT 파일에 system 지시문 전문, 프롬프트/표준/스키마 버전, user Context 삽입 위치 및 strict Structured Outputs 스키마를 기록했다. Context 본문은 별도 JSON이다.
+- 재무 전월/전년 비교, 추세, 순이익·마진, 비용/제품/고객, 수주/납기, 생산, 재고, 상환 및 외부 지표는 저장된 최적화 Context JSON에서 점검한다. Finance 부분 확보 상태를 유지했다.
+- cash_forecast는 debt_schedule 및 debt_schedule_interest 유형을 scenario별 필터에 포함한다. 대출 일정의 0/null 원인은 다음 저장된 Context의 schedule 행과 ERP source event를 대조해 확인한다.
+- LLM 호출 0회, 서버 재시작/테스트 없음. AI_MANAGEMENT_REPORT_STANDARD.md에 심층 분석과 최종 CEO 보고서 분리 원칙을 추가했다.
+### 7-2-2-D 입력 자료 확인 보완 (2026-12-07)
+
+- 최적화 Context 파일은 archive 응답과 동일 hash `414630cc738d5fcdf685a33e7b209f7bb20a2f13bd94d1ab5ff07e78e5a98276`로 재구성 일치를 확인했다. 보고서 요청 당시 원문 Context가 archive에 별도 저장된 것은 아니므로, 현재 확보한 원천으로 재구성한 값이며 hash 일치로 동일 입력임을 확인했다.
+- 포함 경로: 재무 전월/전년비·12개월 추세·순이익/순이익률·제품 수익성·고객 매출/수주 및 비용 `evidence.financial.value.{revenue_mom_percent,revenue_yoy_percent,trend,net_income,net_margin_percent,costs,products,customers}`; 주문잔고 및 30일 납기 `evidence.order_backlog.value.KRW`, `evidence.sales.value.{due_next_30_days,delivery_monthly,customer_backlog}`; 가동률 `evidence.production.value.equipment_utilization_percent`; 외부 지표·무역·기업 영향 `evidence.external_environment.value.{indicators,trade,impacts}` (12개 indicators). 동박 조달 리드타임/정상 발주일 필드는 이 최적화 Context의 `evidence.inventory.value[]`에 없음. 영업이익 변동의 비용별 기여도 전용 필드도 없음(비용 자료 `financial.value.costs`와 `previous_month_costs`만 포함).
+- 대출 일정 요약 `evidence.cash_flow.shared_schedules.debt_schedules`에는 계획 일정의 `amount=0`, 상세 행에는 `amount` 및 `remaining_amount`가 null로 표현되어 있다. 이는 스케줄 요약용 schedule 자료의 필드 공백/기본값이며 현금흐름 계산 입력과 다르다. ERP v4 cash-flow 원천에는 2027-02-10 원금 `debt_schedule` 1,800,000,000 KRW, 이자 `debt_schedule_interest` 18,000,000 KRW가 각각 유출 이벤트로 존재한다. `cash_forecast`는 두 유형을 세 시나리오 모두에서 포함하고, 날짜별 현금흐름에 `amount_krw`를 반영한다. 따라서 원리금은 계산에 포함된다. 상세 스케줄 표시와 계산 입력의 표현 차이가 원인이다.
+- 이번 보완은 검증 자료 생성 및 문서만 변경했다. LLM 호출·테스트·서버 재시작은 하지 않았다.
+### 7-2-2-E 심층 분석 품질 개선 (2026-12-07)
+
+- `executive_analysis.py`: 심층 진단용 영역별 상태(중요 이슈/주의/정상/자료 부족) 및 대안 비교 응답 구조 추가. 상세 이슈 목록의 기존 3개 제한 제거, 요약 KPI 제한은 유지. 프롬프트를 심층 진단/전략 탐색과 별도 CEO 보고서 편집 단계로 분리하고 분야 누락 방지 및 근거 기반 대안 비교를 지시.
+- prompt version `7-2-2-E.1`, schema version `1.2`로 갱신해 이전 저장 분석의 재사용을 막는다. GPT-6.2 Sol Medium, Structured Outputs strict, evidence/scenario/link validation 유지. id 40/archive 변경 및 LLM 호출 없음.
+- 이번 변경에서 확인한 기존 Context 한계: 비용 기여도, 조달 리드타임/정상 발주일 전용 정량 필드가 없다. 기존 컨텍스트 계산 경로에서 해당 필드 생성 여부를 추가 확인하지 못했으므로 이번 구현에서 임의 파생/생성하지 않았고, 분야 진단은 확보된 자료 범위에 한정된다. 제품/고객 집계 범위와 전체 재무 범위 차이는 원천/기존 계산 표시를 따르며 별도 보정 계산은 하지 않았다.
+- 검증: executive analysis 핵심 테스트 1건 수행 결과는 아래 진행 기록에 기입한다. 백엔드 수정이 반영되려면 사용자가 final-project 백엔드를 재시작해야 한다. 프런트엔드, ERP/Finance 원천 및 최종 보고서 편집기는 미수정.- 테스트 결과: `backend/tests/test_executive_analysis.py` 1건 통과 (1 passed); 기존 Context optimizer, 모델/응답 요청 구성 및 archive 재검증 포함. 실제 LLM은 호출하지 않았다. 서버는 재시작하지 않았으며 코드 수정은 아직 실행 서버에 반영되지 않았다.
+### 7-2-2-E.2 최종 System Prompt 및 Context 보완 (2026-12-07)
+
+- PART B 전문을 `backend/app/services/executive_analysis_system.md`에 UTF-8로 저장하고 executive analysis가 파일을 직접 읽도록 변경. 프롬프트 버전 `7-2-2-E.2`, 문서 버전 v2.0. 파일 누락 시 명확한 RuntimeError. 프롬프트 내용 SHA-256을 Context/분석 캐시 hash에 포함.
+- 정량 Context 변경: inventory 증거에 기존 계산 결과 `lead_days`를 보존. 공유 현금 일정 집계에서 금액이 전부 확인된 경우에만 합산하고, 일부 레코드 금액이 null이면 합계를 null로 표시해 0으로 오인하지 않도록 수정. 현금흐름 계산 이벤트는 변경하지 않음.
+- 기존 스키마 1.2 재사용(신규 required 구조 없음), 요청 JSON Schema와 Pydantic 모델을 기존 strict 방식으로 생성. 상세 이슈 제한 완화 및 영역 진단/대안 구조는 E.1 변경 유지. 모델 GPT-6.2 Sol Medium 유지.
+- 테스트: `test_executive_analysis.py`, `test_ai_analysis_context.py` 총 2건 통과. LLM 호출 0회. AnalysisResult id 40 및 archive 미수정. ERP 원천/Finance/프런트엔드 미수정.
+- 기존 Context에서 확인된 신규 경로는 `evidence.inventory.value[].lead_days`; 조달 정상 발주일/기한 경과, 비용별 이익 기여도, 구매비용 근거의 신규 정량 필드는 이번에 추가되지 않음(원천/범위 계산 확인 및 구현 미완료). 고객별 신규 수주 변화 및 전체 수주잔고 집중도도 별도 계산 필드 미확인. 미완료 상태로 남긴다.
+- 대출 공유 스케줄 집계는 null 값을 0으로 대체하지 않도록 보완했으나 원금/이자 별도 합계 및 상환일 분류 표시는 미완료. 기존 현금흐름 계산 결과 및 원천은 보존.
+- 백엔드 코드 변경으로 재시작 필요. 자동 재시작하지 않음; 사용자 재시작 후 반영된다.
+### 7-2-2-E.3 미완료 정량 Context 및 실행 검토 자료 완료 (2026-12-07)
+
+- Context 계약 버전 `7-2-2-E.3`. 실제 `build_analysis_context` + `build_management_analysis(as_of=2026-12-02)` + `build_ai_analysis_context` + 기존 `optimize_context`를 호출해 V2 JSON 생성. canonical optimized input 144,810 bytes, hash `3e3e567d2be6273f67def272d7e619859314e4801ad90b71fb9fd10a4f4f1ba9`.
+- 재무 bridge 경로 `evidence.financial.value.operating_profit_change_bridge`: 2026-10 영업이익 1,059,409,273원 → 2026-11 599,458,797원, 증감 -459,950,476원. 매출 +450,226,546원, 재료비 기여 -302,353,530원, 인건비 -121,090,646원, 기타비용 -486,732,846원. 합계 차이 0원, 정합 true. 회계상 브리지로 인과 확정 아님.
+- 발주 시점 `evidence.inventory.value[].scenarios.all_planned.procurement_timing`: M02 lead 35일, 최초 부족 2026-12-28, 산술상 발주 필요일 2026-11-23, 기준일보다 9일 경과. 날짜는 calendar arithmetic이며 원천 lead-day 기준(영업/달력일)은 명시되지 않아 제한을 기록.
+- 신규 수주 `evidence.sales.value.new_order_change`: 동일 KRW 완료월 기준 2026-11 6,500,390,000원, 2026-10 8,600,150,000원, -2,099,760,000원(-24.42%). 고객별 경로 `customer_new_order_change`; 관측 고객 5곳 모두 감소. 합계와 고객 합계는 context에서 동일 통화/월 집계. 고객별 확정 잔고 `customer_backlog[].share_percent`: C01 14.41%, C02 52.34%, C03 7.64%, C04 14.77%, C05 10.84%.
+- 공유 대출 경로 `evidence.cash_flow.value.shared_loan_payments`: LOAN-DEMO-001, 2027-02-10, 원금 1,800,000,000원, 이자 18,000,000원, 합계 1,818,000,000원, KRW, scheduled_demo. 현금 계산 엔진 미변경.
+- 기존 요구 필드 확인: 12개월 trend 및 최저/최고/현재 percentile 포함, 제품별 revenue_share_percent 추가, cash forecast의 first_cash_shortage와 additional_liquidity_required 별도 유지.
+- 실제 실행 요청 구성기에서 System Prompt 전문, system/user envelope와 Context 삽입 표식, strict JSON Schema 전문, 모델/추론/토큰 제한/timeout 및 서버 측 검증 규칙을 프롬프트 검토 파일로 생성. LLM 전송 0회.
+- 테스트 `test_ai_analysis_context.py`, `test_executive_analysis.py`: 2 passed. AnalysisResult id 40/archive 및 원천 데이터 변경 없음. 백엔드 재시작 안 함.
+### 7-2-2-F 실제 분석 사전검증 중단 (2026-12-07)
+
+- 백엔드 API 응답 확인: GET ai-context HTTP 200, contract `7-2-2-E.3`, company_id 1, external_ai_allowed true.
+- 사전 조건인 Context hash가 V2 검토 자료와 불일치하여 POST 생성 API는 호출하지 않았다(실제 LLM 호출 0회). 검토자료 hash `3e3e567d2be6273f67def272d7e619859314e4801ad90b71fb9fd10a4f4f1ba9`, 현재 API Context를 로컬 canonicalize한 hash `6a1f9e6237546271bef5fe060bfc1b8ca0468e74e221438b655b2eef96037661`.
+- Context diff에서 Finance loan-analysis의 `scheduled_interest`가 저장 V2에서는 JSON integer `18000000`, 현재 API JSON에서는 string `"18000000"`으로 표현된다. 값 자체는 같지만 JSON 타입이 달라 hash가 달라진다. 현재 실행 조건은 불일치 시 중단을 요구하므로 분석 실행을 보류했다. 새 Context 검토자료 재생성 및 재승인 후 실행 가능.
+- 신규 AnalysisResult 생성 없음. id 40/archive 변경 없음. 토큰·응답시간·비용 해당 없음. 서버는 재시작하지 않았다.
+### 7-2-2-F 실제 AI 심층 분석 실행 결과 (2026-12-07)
+
+- 사전검증: 인증 AI Context API 200, contract `7-2-2-E.3`, external AI allowed true. 저장 검토 V2와 API Context 최적화 구조 semantic diff 0. API 직렬화로 숫자 Decimal 표현이 JSON 정수/문자열로 달라지지만 실제 값/구조는 동일함을 확인. 재생성 요청용 canonical hash `3e3e567d2be6273f67def272d7e619859314e4801ad90b71fb9fd10a4f4f1ba9`가 검토 파일에 기록된 hash와 일치.
+- 실제 생성 POST 1회 수행, HTTP 502. GPT-6.2 Sol Medium 응답 자체는 정상 종료(`finish_reason=stop`)했으나 의미 검증 실패: `Outlook references unknown or unqualified scenarios: ['all_planned']`. 모델은 `confirmed`와 `all_planned`를 무접두사로 반환했으며 기존 validator는 영역 접두사가 필요한 qualified refs를 요구함. 자동 재시도 0회.
+- 원문 archive 보존: `backend/data/executive_analysis_responses/1/3e3e567d2be6273f67def272d7e619859314e4801ad90b71fb9fd10a4f4f1ba9.json`; raw 23,124 chars, 전체 검증오류 포함. 모델 `gpt-6.2-sol`, reasoning `medium`, input 51,945 tokens, output 11,861 tokens (reasoning 266 포함), total 63,806, 응답 184,583 ms. 서버 API 기준 컨텍스트 구성시간 미수신(502).
+- 비용: 보존된 API 사용량에는 가격/비용 필드가 없어 이 실행의 청구액은 확인 불가. 비용 추정은 적용 가격표 확인 없이 산출하지 않음.
+- 신규 AnalysisResult 및 정상 결과 JSON/Markdown 파일은 생성되지 않음(검증 실패 응답은 정상 결과로 저장하지 않는 기존 동작). 기존 id 40/archive 보존. 실패 archive에 model/schema/prompt/context hash, token usage, finish reason, response time 및 오류가 기록됨.
+- 실제 분석 영역/이슈/전략 개수는 원문 응답에 존재하나 정상 검증되지 않았으므로 성공 결과 개수로 보고하지 않음. 추가 LLM 호출 없음. 코드/데이터 수정 및 백엔드 재시작 없음.
+### 7-2-2-F.1 원문 검증 및 참조 레지스트리 개선 (2026-12-07)
+
+- 실패 archive 원문 전체(23,124 chars) 확인. Pydantic 구조 검증과 근거/전략/요약 이슈 ID 링크는 통과 가능; 전체 응답의 Outlook 참조 4개 항목 확인.
+- 유일 참조는 `base`→`cash_flow.base`, `investment`→`cash_flow.investment`, `all_planned`→`inventory.all_planned`로 정규화 가능. 그러나 Outlook 0·1의 `confirmed`는 Context에 `cash_flow.confirmed`와 `inventory.confirmed` 둘 다 있어 영역 정보를 가진 응답 구조가 없으므로 모호하다. 해당 모호 참조를 안전하게 정규화할 수 없어 저장/복구하지 않음. 전체 검증 실패 원인 2건은 모두 ambiguous `confirmed`.
+- 미검증 전체 원문 및 per-ref 정규화 감사 파일 생성: `docs/validation/AI_EXECUTIVE_ANALYSIS_HANBIT_20261202_V2_UNVERIFIED.json/.md`. AI 내용은 수정하지 않았고 정상 결과로 표시하지 않음. 기존 archive와 AnalysisResult id 40 미변경.
+- Context에 `scenario_reference_registry`를 계산해 추가: 현금흐름·환율 반영 현금흐름·재고의 exact qualified ref, 영역, 시나리오명/가정, 근거 ID. Validator는 동일 registry를 사용하며 suffix가 유일할 때만 무접두 참조를 정규화하고 모호/미존재는 차단. 정상 응답 payload 스키마에 감사 필드를 끼워 넣지 않음.
+- System Prompt v2.0의 Evidence 절 끝에 사용자가 지정한 5문장을 그대로 추가. 향후 prompt version `7-2-2-E.3`, Context contract `7-2-2-E.3.1`; schema 1.2 유지. 구버전 archive의 원 프롬프트/Context hash를 신규 버전으로 가장해 재검증하지 않음.
+- 핵심 검증: executive analysis 테스트 1건 통과(유일 참조 정규화 및 ambiguous 참조 거부 포함). LLM 추가 호출 0회. 백엔드 재시작 필요, 자동 재시작하지 않음.
+### 7-2-2-F.2 archive 복구 완료 (2026-12-07)
+
+- 기존 archive Context hash `3e3e567d2be6273f67def272d7e619859314e4801ad90b71fb9fd10a4f4f1ba9`를 당시 요청 조건(prompt E.2/schema 1.2/context E.3, 원 프롬프트 SHA 포함)으로 재계산하여 일치 확인.
+- 구조화 근거 기반 유일 후보 정규화 구현: 동일 suffix 후보가 복수일 때 현재 Outlook evidence_ids와 registry의 evidence_id/analysis_area 교집합으로 후보를 좁히며 하나일 때만 처리. 충돌·복수 후보는 거부. 구조화 프롬프트 레지스트리/validator를 사용하며 사례별 이름/index 규칙 없음.
+- Outlook 0 `confirmed` 후보 cash_flow/inventory 중 evidence `cash_flow:2026-12-02:ERP`, `liquidity:2026-12-02:ERP`가 cash_flow 하나를 지지해 `cash_flow.confirmed`로 정규화. Outlook 1의 confirmed는 inventory/production 근거로 `inventory.confirmed`. 나머지 base/investment/all_planned는 각각 유일 참조로 정규화. FX의 qualified 참조와 빈 참조 목록은 유지. Pydantic, 근거 ID, 시나리오 및 이슈·전략 연결 검증 통과.
+- AnalysisResult 신규 저장 완료: id 44. 기존 id 40 및 원문 archive 변경 없음. 최초 응답 메타데이터/usage/finish_reason/response_ms 및 archive 경로 보존; 복구로 표시하고 신규 LLM 호출 0회.
+- 결과 전체 파일: `docs/validation/AI_EXECUTIVE_ANALYSIS_HANBIT_20261202_V2.json`, `.md`. 미검증 원문 자료 유지. 정규화 감사에 original/normalized ref, Outlook evidence IDs, 초기 후보와 구조화 근거 처리 결과 기록.
+- 테스트 `test_executive_analysis.py` 1건 통과. 코드 수정에 따른 final-project 백엔드 재시작 필요; 자동 재시작하지 않음.
+### 7-5-A Finance 기존 외부환경 사건 분석 연동 (2026-12-07)
+
+- Finance 프로젝트는 읽기 전용 확인. Final-project FinanceMarketProvider의 기존 `FINANCE_API_BASE_URL`/timeout 및 cached GET 경로로 `GET /api/news-sns/industry-trends/external-environment-analysis`를 연결. 저장 분석 결과 조회만 사용, 수집/그룹화/분류/분석 POST 없음.
+- 실제 API 결과: 반도체 산업 필터에서 17건 확인(참고), 기준일 종료일만 지정한 전체 결과는 22건이며 `common_economy_policy` 2건 포함. 수량은 API 응답에서 계산, 하드코딩 아님. Context에는 event_date <= 기준일 사건만 포함.
+- Context evidence `finance_event_analysis`에 Finance 원 응답 이벤트를 보존하고 사건별 `finance_event:{event_id}` 근거 ID를 생성. validator가 이 ID를 유효 evidence로 인정. 재무/ERP/Finance 지표 및 scenario registry 유지; Finance 실패 시 unavailable 상태/빈 사건목록으로 내부 영역 유지.
+- V3 Context JSON 및 실행 검토 자료 생성: `docs/validation/AI_REPORT_CONTEXT_HANBIT_20261202_V3.json`, `docs/validation/AI_REPORT_PROMPT_HANBIT_20261202_V3.md`. Context contract `7-5-A.1`, prompt version `7-5-A.1`, hash `169973e053448163d267b40197fcc1d8e061d4202d73360f5853ba1ace3cd54f`. events 22, 사건 근거 ID 22, scenario registry 15. 기존 재무·ERP·외부환경 상태 유지.
+- System Prompt v2.0 원문에 요청한 Finance 사건 활용 지침을 추가(그 외 내용 유지). News 화면에 Finance 저장 분석 사건 탭을 추가하여 기존 목록/상세 레이아웃 재사용; 기존 사건/기사/공시/정책 탭 유지. 원문, 유형, 날짜, 사실, 산업, 영향, 미확인 항목 및 출처를 제공 범위 그대로 표시.
+- 검증: `test_ai_analysis_context.py` 1 passed; 프런트엔드 build 성공(large chunk warning). 직접 Finance API 응답 확인. LLM 호출 0회. id 40, id 44 및 원문 archive 미변경. 백엔드는 재시작하지 않아 신규 proxy/Context 코드 반영 대기.
+### 7-5-A.2 Finance 뉴스/산업 동향 UI 이식 및 Context 상태 정정 (2026-12-07)
+
+- Finance `IndustryTrends.jsx` 및 CSS를 Final-project `FinanceIndustryTrends.jsx`/`FinanceIndustryTrends.css`로 직접 이식. Finance 순서의 공시→경제·정책→뉴스 3섹션, 각 기간 필터, 좌 40:우 60 상세, Finance의 기존 요약/주요 사실/중요도 근거/관련 기사/외부환경 분석/원문 표시 로직 유지. AI 요약 실행 버튼 및 Finance 내비게이션은 제외. 기존 `/app/news` 레이아웃에 탭 없이 연결.
+- Final-project 인증 API proxy에서 Finance GET `industry-trends/latest`와 `{disclosures|policy|news}`를 `FINANCE_API_BASE_URL`로 전달. Finance 외부환경 분석이 붙은 기존 응답을 그대로 표시; 재수집/재분석/그룹화 없음. Final-project 기존 뉴스/registry API는 삭제하지 않음.
+- 실 Finance 응답 확인: 선택 기간 공시 6건, 정책 8건, 뉴스 그룹 4,803건(응답 집계). 세 영역 첫 레코드에서 중요도, 주요 사실, 관련 기사 메타데이터 및 external-environment 분석 필드 제공 확인. 뉴스 데이터는 Finance `groups` 배열을 그대로 사용하며 자동 재계산하지 않음.
+- `known_unintegrated_sources` 및 외부환경 상태를 동적 확보 상태로 수정: Finance 사건 분석 feed 22건 / 고유 evidence_id 22개, event_type 기준 news 10, official_document 12를 부분 연동으로 표시. 경제정책은 이 feed에서 별도 유형으로 식별되지 않아 `not_separately_identified_in_event_feed`로 표시(전체 정책 데이터가 미연동이라고 단정하지 않음). Context 기존 내부 분석 및 scenario registry 보존.
+- V3 Context 및 실행 검토 자료를 실제 request builder/직렬화로 다시 생성: Context contract/prompt version `7-5-A.2`, Context hash `3bf4b8343a59136eb4b54a0424b61a46faf61ca98b871ea3d66b835a979d8a3f`. 검토 Markdown UTF-8 정상.
+- System Prompt의 중복된 scenario_reference_registry 지침 문단 하나를 제거하고 한 번 유지. 나머지 prompt 내용 불변.
+- 검증: Finance proxy provider GET 3개 섹션 모두 available 및 상세 필드 확인. `test_ai_analysis_context.py` 1 passed. 프런트엔드 build 성공(큰 chunk 경고). Finance 원천/코드, ERP, AnalysisResult 40/44, archive 미변경. LLM 0회. 백엔드 재시작하지 않았으며 새 proxy/Context는 실행 서버 반영 대기.
+### 7-5-A.3 뉴스 화면 한글 깨짐 수정 (2026-12-07)
+- `frontend/src/pages/News.jsx`의 페이지 제목·설명에 저장된 물음표 손상을 요청한 한글 문구로 복구하고 UTF-8로 저장.
+- `frontend/src/pages/FinanceIndustryTrends.jsx`에서 `????` 및 U+FFFD 손상 문자열 없음.
+- `http://127.0.0.1:5174/app/news` Vite 모듈 응답 200; 제목·설명 문자열 포함 확인. 브라우저 상세 상호작용은 미확인.

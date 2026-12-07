@@ -206,7 +206,6 @@ def _build_core(db, user, requested_as_of=None, include_external=True):
 def _external(company_profile, as_of, include_details=True, include_market_assets=True, include_trade_catalog=True):
     market_provider = FinanceMarketProvider()
     from concurrent.futures import ThreadPoolExecutor
-    from concurrent.futures import ThreadPoolExecutor
     # Keep the local Finance collector responsive: avoid running its heavier catalog
     # and time-series endpoints all at once, which caused read timeouts under contention.
     if include_trade_catalog:
@@ -228,7 +227,9 @@ def _external(company_profile, as_of, include_details=True, include_market_asset
             rate_result = rate_job.result()
             index_results = {market: job.result() for market, job in index_jobs.items()}
     else:
-        rate_result = market_provider.exchange_rate("USD/KRW", as_of)
+        observation = next((item for item in finance_catalog.get("indicators", [])
+                            if item.get("id") == "USD_KRW"), None)
+        rate_result = market_provider.exchange_rate("USD/KRW", as_of, observation)
         index_results = {}
     company_profile = company_profile
     external_items = []
@@ -263,6 +264,7 @@ def _external(company_profile, as_of, include_details=True, include_market_asset
                 "exchange_rates": [usdkrw], "news": {"status": "not_connected", "events": []},
                 "source": "EXTERNAL", "provider": "Finance API", "generated_data": False,
                 "limitations": ["Economic observations expose observation dates but not release dates or vintages; exact historical point-in-time reconstruction is unavailable.", "Stale values include their age and are not current real-time values.", "Foreign exchange conversion and combined market impact are not applied."]}
+    external["news_analysis"] = market_provider.existing_event_analysis(end=as_of)
     return external, usdkrw, related_indicators
 
 
@@ -283,9 +285,9 @@ _CORE_LOCK = RLock()
 def build_management_analysis(db, user, requested_as_of=None, include_external=True, refresh=False,
                               include_external_details=True, include_market_assets=True,
                               include_trade_catalog=True):
-    # ?? ?? ??? ?? ??? ?? ??? ????.
+    # 캐시 조회 전 활성 기업 소속을 확인한다.
     if not db.query(Membership).filter_by(user_id=user.id, company_id=user.company_id).first():
-        raise HTTPException(403, "?? ?? ??? ?????.")
+        raise HTTPException(403, "활성 기업에 소속되어 있지 않습니다.")
     company = db.get(Company, user.company_id)
     settings = db.get(CompanyAnalysisSettings, user.company_id)
     signature = json.dumps({"company": {c.name: getattr(company, c.name) for c in company.__table__.columns},
@@ -323,15 +325,17 @@ def build_management_analysis(db, user, requested_as_of=None, include_external=T
         profile["foreign_currencies"] = sorted({str(row.get("currency", "")).upper() for row in exposure_currencies if row.get("currency")})
         profile["has_fx_exposure"] = bool(exposure_currencies)
         profile["has_loan_exposure"] = bool((result.get("liquidity", {}).get("value") or {}).get("loans"))
-        external_key = (key, result['as_of'], include_external_details, include_market_assets,
+        canonical_key = key[:4] + (result["as_of"],) + key[5:]
+        external_key = (canonical_key, include_external_details, include_market_assets,
                         include_trade_catalog, getattr(config, "FINANCE_API_BASE_URL", None))
         with _CORE_LOCK:
             cached_external = _EXTERNAL_CACHE.get(external_key)
-            if not refresh and cached_external and monotonic() - cached_external[0] < 300:
-                external, rate, related = deepcopy(cached_external[1])
-            else:
-                external, rate, related = _external(profile, result['as_of'], include_external_details,
-                                                    include_market_assets, include_trade_catalog)
+        if not refresh and cached_external and monotonic() - cached_external[0] < 300:
+            external, rate, related = deepcopy(cached_external[1])
+        else:
+            external, rate, related = _external(profile, result['as_of'], include_external_details,
+                                                include_market_assets, include_trade_catalog)
+            with _CORE_LOCK:
                 _EXTERNAL_CACHE[external_key] = (monotonic(), deepcopy((external, rate, related)))
                 while len(_EXTERNAL_CACHE) > 24:
                     _EXTERNAL_CACHE.popitem(last=False)

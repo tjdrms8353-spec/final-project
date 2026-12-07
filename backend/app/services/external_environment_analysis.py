@@ -51,7 +51,7 @@ def _select_series_ids(selected, summary, selected_group=None):
             continue
         candidates = priorities
         if group == "fx" and currencies:
-            candidates = [currency_map[c] for c in currencies if c in currency_map]
+            candidates = [indicator for currency, indicator in currency_map.items() if currency in currencies]
         chosen = [indicator_id for indicator_id in candidates if indicator_id in ids][:GROUP_LIMITS[group]]
         result.extend((group, indicator_id) for indicator_id in chosen)
     return result
@@ -70,6 +70,18 @@ def _market_comparison(detail):
             "change_percent": change / abs(old) * 100 if old else None}
 
 
+def _catalog_observation(meta):
+    observed = meta.get("observation_date")
+    previous = meta.get("previous_observation_date")
+    value = meta.get("value")
+    previous_value = meta.get("previous_value")
+    latest = {"time": observed, "value": value} if observed and value is not None else None
+    points = [{"time": previous, "value": previous_value}, latest] if (
+        latest and previous and previous < observed and previous_value is not None
+    ) else []
+    return latest, _market_comparison({"points": points, "frequency": meta.get("frequency")})
+
+
 def build_external_environment_view(summary, profile, provider=None, load_series=True, selected_group=None):
     provider = provider or FinanceMarketProvider()
     as_of = summary["as_of"]
@@ -78,36 +90,39 @@ def build_external_environment_view(summary, profile, provider=None, load_series
     catalog = {item.get("id") or item.get("indicator_id"): item for item in selected}
     chosen = _select_series_ids(selected, summary, selected_group)
 
-    def fetch(group, indicator_id):
-        frequency = catalog.get(indicator_id, {}).get("frequency")
-        years = 5 if frequency in {"quarterly", "annual"} else 3 if frequency == "monthly" else 1
-        start = (date.fromisoformat(as_of) - timedelta(days=365 * years)).isoformat()
-        detail = provider.series(indicator_id, as_of, start=start)
+    def indicator_view(group, indicator_id):
         meta = catalog.get(indicator_id) or {}
-        return {**meta, **detail, "id": indicator_id, "group": group,
+        latest, comparison = _catalog_observation(meta)
+        detail = {}
+        if load_series:
+            frequency = meta.get("frequency")
+            years = 5 if frequency in {"quarterly", "annual"} else 3 if frequency == "monthly" else 1
+            start = (date.fromisoformat(as_of) - timedelta(days=365 * years)).isoformat()
+            detail = provider.series(indicator_id, as_of, start=start)
+            if detail.get("latest"):
+                latest = detail["latest"]
+                history_comparison = _market_comparison(detail)
+                if history_comparison["status"] == "available":
+                    comparison = history_comparison
+            else:
+                detail = {"history_status": detail["status"]}
+        return {"points": [], "status": "unavailable", **meta, **detail,
+                "latest": latest, "comparison": comparison, "id": indicator_id, "group": group,
                 "name": meta.get("name") or meta.get("name_ko") or indicator_id,
                 "selection_reason": meta.get("selection_basis") or (meta.get("relatedness") or {}).get("reason"),
-                "relatedness": meta.get("relatedness") or {"classification": "indirect"},
-                "comparison": _market_comparison(detail)}
-
-    if load_series:
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            histories = list(pool.map(lambda pair: fetch(*pair), chosen))
-    else:
-        histories = []
-        for group, indicator_id in chosen:
-            meta = catalog.get(indicator_id) or {}
-            latest = ({"time": meta.get("observation_date"), "value": meta.get("value")}
-                      if meta.get("value") is not None and meta.get("observation_date") else None)
-            histories.append({**meta, "id": indicator_id, "group": group,
-                              "name": meta.get("name") or meta.get("name_ko") or indicator_id,
-                              "latest": latest, "points": [], "status": meta.get("status", "unavailable"),
-                              "selection_reason": meta.get("selection_basis") or (meta.get("relatedness") or {}).get("reason"),
-                              "relatedness": meta.get("relatedness") or {"classification": "indirect"},
-                              "comparison": {"status": "insufficient_data", "period": _period_label(meta.get("frequency"))}})
-    history_by_id = {item["id"]: item for item in histories}
+                "relatedness": meta.get("relatedness") or {"classification": "indirect"}}
 
     trade = environment.get("trade_catalog") or {}
+    if load_series or selected_group == "trade":
+        with ThreadPoolExecutor(max_workers=min(6, max(1, len(chosen) + (selected_group == "trade")))) as pool:
+            trade_job = pool.submit(provider.trade_catalog, profile, selection=trade.get("selection")) if selected_group == "trade" else None
+            histories = list(pool.map(lambda pair: indicator_view(*pair), chosen))
+            if trade_job:
+                trade = trade_job.result()
+    else:
+        histories = [indicator_view(*pair) for pair in chosen]
+    history_by_id = {item["id"]: item for item in histories}
+
     trade_options = [option for item in trade.get("items", []) for option in item.get("series_options", [])]
     explicit_hs = (trade.get("selection") or {}).get("hs_code_confidence") != "broad"
     trade_options = [item for item in trade_options if item.get("value_status") == "observed"]
@@ -122,7 +137,7 @@ def build_external_environment_view(summary, profile, provider=None, load_series
         market_id = "PCOPPUSDM" if any(term in name for term in ("동박", "구리", "copper")) else None
         history = history_by_id.get(market_id) if market_id else None
         comparison = history.get("comparison") if history else None
-        if not comparison or comparison.get("status") != "available":
+        if not comparison or comparison.get("change_percent") is None:
             continue
         market_change = comparison["change_percent"]
         base_cost = float(cost.get("reference_cost") or 0)
