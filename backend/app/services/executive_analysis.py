@@ -14,16 +14,20 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..config import LLM_MONTHLY_TOKEN_BUDGET
 from ..models import AnalysisResult, Company
 from . import llm_provider
+from .strategy_questions import ConsultationQuestion, QUESTION_GUIDANCE, validate_questions
 
 REPORT_STANDARD_VERSION = "AI_MANAGEMENT_REPORT_STANDARD.v1.1"
-REPORT_SCHEMA_VERSION = "1.2"
-PROMPT_VERSION = "7-5-A.2"
-SYSTEM_PROMPT_VERSION = "2.0"
+REPORT_SCHEMA_VERSION = "1.3"
+PROMPT_VERSION = "7-3-D.1"
+SYSTEM_PROMPT_VERSION = "2.2"
+# 저장된 1.2 분석은 프롬프트 해시를 별도로 기록하지 않았다.
+LEGACY_PROMPT_HASH = "4ab64f649b9c91e8f6e839ab3541a89de10c2b08c9f3afca33defbdae753191f"
 SYSTEM_PROMPT_PATH = Path(__file__).with_name("executive_analysis_system.md")
 REPORT_MODEL = "gpt-6.2-sol"
 REPORT_REASONING_EFFORT = "medium"
 REPORT_MAX_COMPLETION_TOKENS = 16_384
 REPORT_TIMEOUT_SEC = 300
+CONTEXT_ARCHIVE_DIR = Path(__file__).resolve().parents[2] / "data" / "executive_analysis_contexts"
 
 
 class ReportModel(BaseModel):
@@ -119,7 +123,7 @@ class EvidenceLimits(ReportModel):
     evidence_ids: list[str] = Field(min_length=1)
 
 
-class ExecutiveAnalysis(ReportModel):
+class LegacyExecutiveAnalysis(ReportModel):
     executive_summary: ExecutiveSummary
     key_issues: list[KeyIssue] = Field(min_length=1)
     domain_diagnostics: list[DomainDiagnostic] = Field(min_length=1)
@@ -128,6 +132,10 @@ class ExecutiveAnalysis(ReportModel):
     strategies: list[Strategy] = Field(min_length=1)
     strategy_alternatives: list[StrategyAlternative]
     evidence_and_limits: EvidenceLimits
+
+
+class ExecutiveAnalysis(LegacyExecutiveAnalysis):
+    consultation_questions: list[ConsultationQuestion]
 
 
 def optimize_context(context):
@@ -150,8 +158,9 @@ def optimize_context(context):
     return optimized
 
 
-def validate_analysis(payload, context):
-    result = ExecutiveAnalysis.model_validate(payload)
+def validate_analysis(payload, context, *, require_questions=False, enforce_question_sentence_limit=True):
+    schema = ExecutiveAnalysis if require_questions or "consultation_questions" in payload else LegacyExecutiveAnalysis
+    result = schema.model_validate(payload)
     valid_ids = {entry["id"] for key, entry in context["evidence"].items()
                  if key != "scenario_reference_registry" and isinstance(entry, dict) and entry.get("id")}
     finance_event_ids = [item.get("evidence_id") for item in
@@ -182,6 +191,9 @@ def validate_analysis(payload, context):
         raise ValueError("Strategy issue references are invalid.")
     if not set(data["executive_summary"]["priority_issue_ids"]).issubset(issue_ids):
         raise ValueError("Executive summary issue references are invalid.")
+    if "consultation_questions" in data:
+        data["consultation_questions"] = validate_questions(
+            data["consultation_questions"], data, enforce_sentence_limit=enforce_question_sentence_limit)
     return data
 
 
@@ -252,6 +264,8 @@ def _archive_response(company_id, digest, response, raw_content, elapsed_ms):
                "report_standard_version": REPORT_STANDARD_VERSION,
                "report_schema_version": REPORT_SCHEMA_VERSION,
                "prompt_version": PROMPT_VERSION, "model": REPORT_MODEL,
+               "system_prompt_version": SYSTEM_PROMPT_VERSION,
+               "prompt_hash": sha256(_load_system_prompt().encode("utf-8")).hexdigest(),
                "reasoning_effort": REPORT_REASONING_EFFORT,
                "usage": response.get("usage") or {},
                "finish_reason": (response.get("choices") or [{}])[0].get("finish_reason"),
@@ -267,6 +281,17 @@ def _archive_response(company_id, digest, response, raw_content, elapsed_ms):
     return destination
 
 
+def _archive_context_snapshot(company_id, context_hash, input_json):
+    """Persist the exact optimized request Context for future report traceability."""
+    path = CONTEXT_ARCHIVE_DIR / str(company_id) / f"{context_hash}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_text(input_json, encoding="utf-8")
+    elif path.read_text(encoding="utf-8") != input_json:
+        raise ValueError("Immutable Context snapshot hash path contains different content.")
+    return path
+
+
 def revalidate_archived_response(company_id, digest, context):
     root = Path(__file__).resolve().parents[2] / "data" / "executive_analysis_responses" / str(company_id)
     path = (root / f"{digest}.json").resolve()
@@ -278,9 +303,12 @@ def revalidate_archived_response(company_id, digest, context):
     optimized = optimize_context(context)
     input_json = json.dumps(optimized, ensure_ascii=False, sort_keys=True,
                             separators=(",", ":"), default=_context_json_default)
-    if _context_hash(context, input_json) != digest:
+    if _context_hash(context, input_json, generation=archived) != digest:
         raise ValueError("Archived response Context hash does not match the rebuilt Context.")
-    return validate_analysis(json.loads(archived["raw_content"]), context)
+    return validate_analysis(json.loads(archived["raw_content"]), context,
+                             require_questions=bool(archived.get("prompt_hash") and
+                                                    archived.get("report_schema_version") == REPORT_SCHEMA_VERSION),
+                             enforce_question_sentence_limit=archived.get("prompt_version") != "7-3-D")
 
 
 def restore_archived_analysis(db, company_id, digest, context):
@@ -303,10 +331,10 @@ def restore_archived_analysis(db, company_id, digest, context):
         summary=analysis["executive_summary"]["current_situation"],
         details={"context_id": context["context_id"], "context_hash": digest,
                  "context_version": context["contract_version"],
-                 "report_standard_version": REPORT_STANDARD_VERSION,
-                 "report_schema_version": REPORT_SCHEMA_VERSION,
-                 "prompt_version": PROMPT_VERSION, "model": REPORT_MODEL,
-                 "reasoning_effort": REPORT_REASONING_EFFORT, "analysis": analysis,
+                 **{key: archived[key] for key in ("report_standard_version", "report_schema_version",
+                     "prompt_version", "model", "system_prompt_version", "prompt_hash", "reasoning_effort")
+                    if key in archived},
+                 "analysis": analysis,
                  "usage": archived.get("usage", {}), "input_bytes": len(input_json.encode()),
                  "response_ms": archived.get("response_ms"),
                  "finish_reason": archived.get("finish_reason"),
@@ -331,18 +359,31 @@ def _context_json_default(value):
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
-def _context_hash(context, input_json):
-    prompt_digest = sha256(_load_system_prompt().encode("utf-8")).hexdigest()
-    identity = "|".join((context["context_id"], REPORT_STANDARD_VERSION,
-                         REPORT_SCHEMA_VERSION, PROMPT_VERSION, REPORT_MODEL,
-                         SYSTEM_PROMPT_VERSION, prompt_digest,
-                         REPORT_REASONING_EFFORT, input_json))
+def _context_hash(context, input_json, *, generation=None):
+    if generation is None:
+        generation = {
+            "report_standard_version": REPORT_STANDARD_VERSION, "report_schema_version": REPORT_SCHEMA_VERSION,
+            "prompt_version": PROMPT_VERSION, "model": REPORT_MODEL, "system_prompt_version": SYSTEM_PROMPT_VERSION,
+            "prompt_hash": sha256(_load_system_prompt().encode("utf-8")).hexdigest(),
+            "reasoning_effort": REPORT_REASONING_EFFORT,
+        }
+    prompt_hash = generation.get("prompt_hash")
+    system_version = generation.get("system_prompt_version")
+    if not prompt_hash and (generation.get("report_schema_version"), generation.get("prompt_version")) == ("1.2", "7-5-A.2"):
+        prompt_hash, system_version = LEGACY_PROMPT_HASH, "2.0"
+    parts = [generation.get(key) for key in ("report_standard_version", "report_schema_version",
+                                             "prompt_version", "model")]
+    parts.extend([system_version, prompt_hash, generation.get("reasoning_effort")])
+    if not all(isinstance(value, str) and value for value in parts):
+        raise ValueError("저장 분석의 Context hash 검증 정보가 없습니다.")
+    identity = "|".join((context["context_id"], *parts, input_json))
     return sha256(identity.encode()).hexdigest()
 
 
 def _load_system_prompt():
     try:
-        return SYSTEM_PROMPT_PATH.read_text(encoding="utf-8").strip()
+        return (SYSTEM_PROMPT_PATH.read_text(encoding="utf-8").strip()
+                + "\n\n## 추천 상담 질문\n\n" + QUESTION_GUIDANCE)
     except OSError as exc:
         raise RuntimeError(f"Required executive analysis system prompt is unavailable: {SYSTEM_PROMPT_PATH}") from exc
 
@@ -376,6 +417,7 @@ def run_executive_analysis(db, company_id, context, reanalyze=False):
         raise RuntimeError("월간 LLM 토큰 예산을 초과했습니다.")
 
     system = _load_system_prompt()
+    context_snapshot_path = _archive_context_snapshot(company_id, digest, input_json)
     started = time.perf_counter()
     response = None
     archive_path = None
@@ -385,7 +427,7 @@ def run_executive_analysis(db, company_id, context, reanalyze=False):
         elapsed_ms = round((time.perf_counter() - started) * 1000)
         content = response["choices"][0]["message"]["content"]
         archive_path = _archive_response(company_id, digest, response, content, elapsed_ms)
-        analysis = validate_analysis(json.loads(content), context)
+        analysis = validate_analysis(json.loads(content), context, require_questions=True)
         usage = response.get("usage") or {}
         llm_provider._log_call(db, company_id, "ok", model=REPORT_MODEL,
                                prompt_tokens=usage.get("prompt_tokens", 0),
@@ -396,11 +438,15 @@ def run_executive_analysis(db, company_id, context, reanalyze=False):
             title="종합 경영 분석", summary=analysis["executive_summary"].get("current_situation", ""),
             details={"context_id": context["context_id"], "context_hash": digest,
                      "context_version": context["contract_version"],
+                     "financial_period": (context.get("evidence", {}).get("financial", {}) or {}).get("period"),
                      "report_standard_version": REPORT_STANDARD_VERSION,
                      "report_schema_version": REPORT_SCHEMA_VERSION,
                      "prompt_version": PROMPT_VERSION,
+                     "system_prompt_version": SYSTEM_PROMPT_VERSION,
+                     "prompt_hash": sha256(system.encode("utf-8")).hexdigest(),
                      "model": REPORT_MODEL, "reasoning_effort": REPORT_REASONING_EFFORT,
                      "analysis": analysis, "usage": usage,
+                     "context_snapshot": str(context_snapshot_path.relative_to(Path(__file__).resolve().parents[2])),
                      "raw_response_archive": str(archive_path.relative_to(Path(__file__).resolve().parents[2])),
                      "finish_reason": (response.get("choices") or [{}])[0].get("finish_reason"),
                      "input_bytes": len(input_json.encode()), "response_ms": elapsed_ms},

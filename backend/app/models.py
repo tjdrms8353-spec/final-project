@@ -349,6 +349,59 @@ class AnalysisResult(Base):
     reviewed_at: Mapped[datetime] = mapped_column(DateTime, nullable=True)
 
 
+class SimulationRun(Base):
+    __tablename__ = "simulation_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    analysis_result_id: Mapped[int | None] = mapped_column(ForeignKey("analysis_results.id"), nullable=True)
+    strategy_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    inputs: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class StrategyQuestionSet(Base):
+    __tablename__ = "strategy_question_sets"
+    analysis_result_id: Mapped[int] = mapped_column(ForeignKey("analysis_results.id"), primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    questions: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class StrategyMeeting(Base):
+    __tablename__ = "strategy_meetings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    analysis_result_id: Mapped[int] = mapped_column(ForeignKey("analysis_results.id"))
+    strategy_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    busy: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class MeetingSimulation(Base):
+    __tablename__ = "meeting_simulations"
+
+    meeting_id: Mapped[int] = mapped_column(ForeignKey("strategy_meetings.id"), primary_key=True)
+    simulation_id: Mapped[int] = mapped_column(ForeignKey("simulation_runs.id"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class StrategyMessage(Base):
+    __tablename__ = "strategy_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    meeting_id: Mapped[int] = mapped_column(ForeignKey("strategy_meetings.id"), index=True)
+    role: Mapped[str] = mapped_column(String(20))
+    content: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="complete")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class RiskAlert(Base):
     __tablename__ = "risk_alerts"
 

@@ -58,17 +58,22 @@ def ai_context(as_of: date | None = None, refresh: bool = False,
 
 def _executive_record(record):
     return {"id": record.id, "company_id": record.company_id, "as_of": record.basis_date,
+            "created_at": record.created_at.isoformat() if record.created_at else None,
             "engine": record.engine, **record.details}
 
 
 @router.get("/ai-analysis")
-def get_ai_analysis(as_of: date, user: User = Depends(get_current_user),
+def get_ai_analysis(as_of: date | None = None, user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)):
     if not user.company_id:
         raise HTTPException(400, "활성 기업이 없습니다.")
-    record = (db.query(AnalysisResult).filter_by(company_id=user.company_id,
-              analysis_type="strategy", basis_date=as_of.isoformat())
-              .order_by(AnalysisResult.created_at.desc()).first())
+    query = db.query(AnalysisResult).filter_by(company_id=user.company_id,
+                                                analysis_type="strategy")
+    if as_of:
+        query = query.filter_by(basis_date=as_of.isoformat())
+    record = next((item for item in query.order_by(AnalysisResult.created_at.desc()).all()
+                   if isinstance((item.details or {}).get("analysis"), dict)
+                   and (item.details or {}).get("report_schema_version")), None)
     if not record:
         raise HTTPException(404, "해당 기준일의 AI 종합 경영 분석 결과가 없습니다.")
     return _executive_record(record)

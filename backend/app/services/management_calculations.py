@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 
-def cash_forecast(accounts, events, as_of, minimum_cash, scenario):
+def cash_forecast(accounts, events, as_of, minimum_cash, scenario, *, extra_types=()):
     """원화 계좌와 단일 현금 이벤트로 일말 잔액을 계산한다."""
     types = {"receivable", "payable", "debt_schedule", "debt_schedule_interest"}
     if scenario in {"base", "investment"}:
@@ -13,6 +13,7 @@ def cash_forecast(accounts, events, as_of, minimum_cash, scenario):
         types.add("capex_plan")
     if scenario not in {"confirmed", "base", "investment"}:
         raise ValueError("지원하지 않는 현금 전망입니다.")
+    types.update(extra_types)
     if not accounts or any(a.get("currency") != "KRW" or a.get("available_balance") is None for a in accounts):
         return None
     keys = [e.get("aggregation_key") for e in events]

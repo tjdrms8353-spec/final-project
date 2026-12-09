@@ -296,8 +296,10 @@ def build_ai_analysis_context(company_context, summary, finance_available=True):
     source_status = {
         "news": {"status": "partially_connected" if "news_event" in event_types else "not_separately_identified",
                  "event_count": event_types.count("news_event")},
-        "disclosures": {"status": "partially_connected" if "official_document" in event_types else "not_separately_identified",
-                        "event_count": event_types.count("official_document")},
+        # Finance's official_document category includes more than company disclosures.
+        "official_documents": {"status": "partially_connected" if "official_document" in event_types else "not_connected",
+                               "event_count": event_types.count("official_document"),
+                               "subtype_status": "not_identified"},
         "economic_policy": {"status": "partially_connected" if any(t in {"economic_policy", "policy_release"} for t in event_types) else "not_separately_identified_in_event_feed",
                             "event_count": sum(t in {"economic_policy", "policy_release"} for t in event_types)},
     }

@@ -917,3 +917,218 @@
 - `frontend/src/pages/News.jsx`의 페이지 제목·설명에 저장된 물음표 손상을 요청한 한글 문구로 복구하고 UTF-8로 저장.
 - `frontend/src/pages/FinanceIndustryTrends.jsx`에서 `????` 및 U+FFFD 손상 문자열 없음.
 - `http://127.0.0.1:5174/app/news` Vite 모듈 응답 200; 제목·설명 문자열 포함 확인. 브라우저 상세 상호작용은 미확인.
+
+### 7-5-B 사용자 실행 준비 (2026-12-08)
+
+- 기존 AI 경영 분석 화면의 `지금 분석 실행`은 규칙 기반 데모 API(`/api/analysis/run`) 호출임을 확인. 기존 인증 API helper를 사용하는 `AI 심층 경영 분석 생성` 버튼과 기준일 입력(기본값 2026-12-02)을 추가해 `/api/management-analysis/ai-analysis`로 연결했다. 실행/저장 결과 ID와 모델을 화면에 표시한다.
+- Finance `official_document` 12건은 기업 공시로 확정할 수 없어 Context 상태를 `official_documents` 12건 및 세부 유형 미확인으로 수정했다. 사건 22건(뉴스 10, 공식문서 12)과 기존 사건 자료는 변경하지 않았다.
+- 프런트엔드 빌드 통과(662 modules). Backend pytest 환경 `C:\venvs\dayribbon\Scripts\python.exe`는 현재 경로에 없어 실행하지 못했다.
+- 실제 LLM 호출 0회. Backend Context 메타데이터 변경은 실행 중 서버에 반영하려면 final-project 백엔드 재시작이 필요하다. 사용자 실행 후 AnalysisResult/archive 확인 및 V3 JSON/Markdown 내보내기는 미완료.
+
+### 7-5-B 실제 AI 심층 분석 결과 확보 (2026-12-08)
+
+- 사용자가 실행한 실제 분석의 `AnalysisResult` id 45 및 `LlmCall` 기록을 로컬 DB에서 확인. 모델 `gpt-6.2-sol`, reasoning `medium`, prompt `7-5-A.2`, Context `7-5-A.2`, schema `1.2`, report standard `AI_MANAGEMENT_REPORT_STANDARD.v1.1`.
+- Context 292,372 bytes, hash `9031aab28ec33d70391b237e45493e6c4d2541f3ce80f6e2f93e996511269499`; 입력/출력/추론 토큰 96,311 / 11,493 / 202, 처리 168,714ms, `finish_reason=stop`. 비용은 호출 기록에 없어 확인 불가.
+- 저장 경로 전 단계 검증 통과 결과로 스키마·근거 ID·시나리오 참조 검증 통과 확인. 구조화 응답: 분야 진단 6, 이슈 6, 위험·기회(outlook) 6, 전략 5, 대안 비교 3. 요청 Context는 22 Finance 사건(뉴스 10, 공식문서 12; 기존 검토자료 기준)을 포함하며 분석 응답에서 Finance 근거 7개를 참조.
+- 원문 archive `backend/data/executive_analysis_responses/1/9031aab28ec33d70391b237e45493e6c4d2541f3ce80f6e2f93e996511269499.json` 보존. id 40·44 보존.
+- 전체 구조화 결과를 `docs/validation/AI_EXECUTIVE_ANALYSIS_HANBIT_20261202_V3.json/.md`로 UTF-8 저장. 추가 LLM 호출 0회, 코드 및 서버 변경 없음.
+
+### 7-2-3 실제 AI 종합 경영 진단 화면 (2026-12-08)
+
+- `/app/analysis`를 저장된 실제 `AnalysisResult` 조회 UI로 교체. 최신 유효 결과 조회 및 기준일 조회는 기존 인증 API helper와 GET API를 사용하며 페이지 진입만으로 LLM을 호출하지 않는다. GET의 기준일 생략은 현재 기업의 최신 구조화 분석을 반환하도록 보완했다.
+- 요약/KPI, 이슈, 분야별 진단, 위험·기회, 전략, 대안, 통합 분석·한계를 접기 UI로 표시. 기준일 선택·결과 조회·실제 분석 생성, 중복 실행 방지, 성공 후 결과 재조회 및 회의실 준비 상태를 추가했다. 저장 응답에 스냅샷 registry/원문 URL이 없어 근거 ID만 노출하고 현재 자료로 대체하지 않는다.
+- 검증: `test_executive_analysis.py` 1 passed; 프런트엔드 빌드 통과(662 modules, 기존 번들 크기 경고). 신규 LLM 호출 없음.
+- 수정: `frontend/src/pages/AiAnalysis.jsx`, `backend/app/routers/management_analysis.py`. 백엔드 라우트 변경이 있어 재시작 필요. 서버는 현재 사용자가 종료 요청하여 중지 상태이며 자동 재시작하지 않았다.
+
+### 7-2-3.1 최신 AI 분석 조회 422 확인 (2026-12-08)
+
+- 프런트엔드는 초기 최신 결과 조회 시 `GET /api/management-analysis/ai-analysis`로 `as_of` 없이 요청한다. 현재 소스 라우트는 `as_of: date | None = None`이며 기준일 생략 시 해당 기업의 최신 구조화 분석을 반환하도록 되어 있다. 코드 기준 OpenAPI에서 `as_of required=false` 확인.
+- 실행 서버 OpenAPI는 아직 `as_of required=true`를 표시해 422 원인은 실행 서버가 수정 전 라우트 코드를 제공하는 것임을 확인. 프로세스 메타데이터 접근이 거부되어 실행 모듈 경로를 추가 확인하지 않았고 종료/재시작하지 않았다.
+- 로컬 DB 조회에서 최신 결과 id 45, 기존 44·40이 모두 존재하며 각 결과에 schema version이 저장됨을 확인. 인증 API 재호출 및 LLM 호출 없음.
+- 현재 소스 수정 파일은 `backend/app/routers/management_analysis.py`, `frontend/src/pages/AiAnalysis.jsx`(직전 작업). 이 변경을 실행 중 서버에 반영하려면 올바른 final-project 백엔드 재시작 필요.
+
+### 7-2-3.2 종합 경영 진단 UI/UX 개선 (2026-12-08)
+
+- 상단에 기준일/생성·조회, 요약, KPI, CEO 결정 사항을 배치하고 나머지 6개 영역은 내부 메뉴에서 한 영역씩 표시하도록 변경. 이슈·전략은 기본 정보를 우선, 상세는 접기로 제공하며 분야별 진단·위험/기회·근거도 읽기 순서에 맞게 정리.
+- 분석 결과 원문, issue_id, strategy_id, analysis_result_id를 보존. 저장된 스냅샷에 근거 registry/원문 URL이 없어 ID만 표시하고 링크/차트는 추가하지 않음. 재무 대상 기간 메타데이터는 조회 API에 없어 미저장으로 명시.
+- 검증: id 45의 6개 영역과 화면 데이터 배열 유지 확인; 	est_executive_analysis.py 1 passed; 프런트엔드 build 성공(662 modules, 기존 번들 크기 경고). LLM 호출 없음.
+- 수정 파일: rontend/src/pages/AiAnalysis.jsx. 백엔드 재시작 불필요.
+
+### 7-2-3.2 Commercial UX benchmark follow-up (2026-12-08)
+
+- Applied Fathom KPI target/comparison states and evidence drilldown; clicking a headline risk or opportunity navigates to its detail section (Power BI drillthrough pattern).
+- Applied Tableau information-density and IBCS conclusion-first visual hierarchy. Evidence IDs remain available; source registry/URLs and verified historical chart snapshots are absent from the saved result, so no links or charts were fabricated.
+- References: https://support.fathomhq.com/en/articles/999159-kpi-summary ; https://support.fathomhq.com/en/articles/999198-kpi-explorer ; https://www.alpha-sense.com/resources/product-articles/introducing-deep-research-in-alphasense/ ; https://learn.microsoft.com/en-us/power-bi/create-reports/desktop-drillthrough ; https://help.tableau.com/current/pro/desktop/en-us/dashboards_best_practices.htm ; https://www.ibcs.com/IBCS/.
+- Validation: frontend build passed (662 modules; existing chunk-size warning); test_executive_analysis.py passed; no additional LLM calls.
+
+### 7-2-3.3 Strategy rendering error fix (2026-12-08)
+
+- Cause: AnalysisResult 45/schema 1.2 stores strategy effects as a string, while shared TextList called .map() after only checking length. Strategy actions and metrics are arrays.
+- Updated frontend/src/pages/AiAnalysis.jsx to normalize string, array, object, and null list inputs; evidence display also accepts scalar or array values. No analysis data was removed.
+- Validation: id 45 data contract verified (5 strategies; 6 issues, 6 domain diagnoses, 6 outlook items, 3 alternatives); frontend build passed (662 modules; existing chunk warning). No LLM calls.
+- Backend restart is not required.
+
+### 7-2-4 Monthly management report editor AI (2026-12-08)
+
+- Reused the existing `reports` table and API family; added company-scoped availability, ReportContext read, and explicit generation endpoints. Generation checks the signed-in company’s external-AI setting and `require_write`; report reads do not call an AI model. Existing reports/PDF routes remain in place.
+- Added a separate strict `ReportResult` schema and validator for evidence, KPI, chart/table, strategy, and issue references. The editor uses `gpt-6.2-sol`, medium reasoning, 8192 completion tokens, a 300-second timeout, and no automatic retry. It archives the raw response before validation and stores only validated reports with source result/version/hash metadata.
+- Preserved the exact requested system prompt in `backend/app/services/report_editor_system.md`. Standard v1.2 now distinguishes deep analysis from report editing. New first-stage analyses save their exact optimized input Context as an immutable hash-named snapshot for later report reuse.
+- Built review materials from AnalysisResult 45: `AI_REPORT_EDITOR_CONTEXT_HANBIT_202611.json` is 53,780 bytes (SHA-256 `0791ed48b4e58c2f8dd3c63a4ab0833ca17c521366cb158f2e0fddca0f25783f`), with 18 evidence IDs, 0 chart entries, and 0 table entries. Its original input snapshot and source registry were not saved, and its financial target month is not recorded; period alignment is explicitly unverified. No latest ERP/Finance values or source URLs were substituted. The context therefore supports report review but has no verified chart/table data.
+- Added the prompt/schema review package at `docs/validation/AI_REPORT_EDITOR_PROMPT.md`. No LLM call was made; AnalysisResult 40/44/45 and their archives were not changed.
+- Validation: Python compilation passed and the focused schema/reference test passed using isolated module stubs. The normal pytest command could not load the project fixture because the active Python environment lacks SQLAlchemy; the documented `C:\venvs\dayribbon` interpreter is absent. No dependencies were installed. Backend route/service changes require a final-project backend restart before use.
+- Follow-up: after restarting, verify the new report endpoints and run `backend/tests/test_report_editor.py` in the project environment. Existing AI report review remains subject to the missing id45 historical Context and quantitative snapshots.
+
+### 7-2-4.2 ReportContext quantitative registries (2026-12-08)
+
+- Confirmed `_archive_context_snapshot` stores the exact sorted optimized request JSON under company/context hash before the first-stage LLM call, and new AnalysisResult metadata points to it. Existing result 45 has no such pointer or file; no historical snapshot was attached to it. Snapshot writes now reject different content at an already-used hash path.
+- ReportContext now distinguishes requested `report_period`, source `financial_period`, and AnalysisResult `analysis_as_of`, plus source/ERP snapshot dates. New analyses save their exact financial period metadata. Report generation and availability are blocked if the source financial month cannot be verified against the requested month; id 45 remains unverified.
+- Added extraction-only registries over saved Context data: tables retain each evidence area's original value and source metadata; charts include only multi-period arrays with numeric measures; no values or calculations are synthesized. Stable KPI references use the immutable AnalysisResult id and summary position and retain the saved KPI value/unit/status/evidence IDs. KPI definitions/targets attach only on an exact unique name match from the immutable Context; a KPI summary table is then available. Validation checks selected KPI refs against this registry.
+- Exercised registry extraction against the existing 2026-12-02 V3 raw Context for shape validation only (not linked to id 45): 37 multi-period chart candidates, 11 evidence-area tables, and 11 quantitative evidence entries. These include financial trend/bridge, monthly sales and production, purchasing/receipts, and FX cash-flow scenarios. Cross-sectional Finance indicators and event details remain tables; they are not misrepresented as time series. The saved id45 review Context remains unchanged; its historical raw chart/table data is unavailable. The builder can still expose id45's own stored KPI summary separately, with no snapshot targets claimed.
+- Context contract is now `7-2-4.2`; prompt and ReportResult schema versions remain unchanged. Focused tests (2) passed for reference rejection, exact data reuse, stable KPI IDs, period match, and immutable snapshot collision. Python compilation passed. No LLM call or backend restart was performed.
+- Backend changes require a final-project backend restart. A new manually executed first-stage analysis with a verified monthly financial period will populate the registries for subsequent report generation.
+
+### 7-2-4.3 AnalysisResult 46 report readiness (2026-12-08)
+
+- Read the local database in SQLite read-only mode. AnalysisResult 46 stores `financial_period={from: 2026-11-01, to: 2026-11-30}` and `basis_date=2026-12-02`. Its immutable request snapshot exists at the stored company/hash path (292,372 bytes), matching `input_bytes`; recomputed request hash matches the AnalysisResult, snapshot filename, and raw response archive.
+- Built the actual 2026-11 ReportContext from id46 and its saved snapshot through the report service. Period alignment is verified. Registry output: 37 multi-period numeric chart series, 12 tables (11 original evidence-area tables plus saved KPI summary), 11 quantitative evidence groups, 6 stable KPI refs, 9 KPI definitions, and 22 Finance event/source entries. All 18 evidence IDs used in the saved analysis resolve; no references are missing. Finance event URLs are present for all 22 events.
+- KPI values remain linked to the saved AnalysisResult by `kpi:{analysis_id}:{summary_position}`. The 9 Python KPI definitions are exposed separately; no automatic name link is claimed where the saved KPI name differs from the definition. No values were recalculated.
+- The UI displayed “기간 메타데이터 없음” because `AiAnalysis.jsx` hardcoded that text. It now reads `financial_period`; id46 will display 2026-11. The report editor prompt now explicitly tells the model to select only the most useful charts/tables per key area and avoid duplicate commentary. Prompt version is `7-2-4.3`; model, reasoning level, output schema, and limit are unchanged. Prompt hash participates in report reuse identity.
+- Readiness checks passed from stored state: company external-AI permission is enabled, LLM key/endpoint settings are present, month alignment and all evidence references are valid, and no AI editor report exists for this company/month. No report-generation request or LLM call was made. Exact endpoint: `POST /api/reports/ai/generate?period=2026-11&analysis_result_id=46` using an authenticated write-capable session. Readiness endpoint: `GET /api/reports/ai/availability?period=2026-11&analysis_result_id=46`.
+- Two focused schema/registry/snapshot tests and backend compilation passed. Frontend build passed (662 modules; existing chunk-size warning). Backend code/prompt changes require a final-project backend restart; no restart was performed.
+
+### 7-3 AI 경영전략 회의실 백엔드 MVP (2026-12-08)
+
+- 실제 구현: `backend/app/models.py`에 기업/분석/전략/생성자 참조를 갖는 StrategyMeeting, 메시지 원문·상태·모델/사용량/종료 메타데이터를 갖는 StrategyMessage를 추가했다. `backend/app/routers/strategy_meetings.py`에 생성·목록·상세·전송 API, `backend/app/services/strategy_meeting.py`에 기존 분석과 불변 Context를 이용한 상담을 구현하고 `main.py`에 라우터를 등록했다. 기존 SQLite 엔진과 개발 환경 create_all을 재사용한다.
+- 회의는 시작 시 유효 AnalysisResult와 선택 전략(선택 사항)을 고정한다. 기업 소속과 쓰기 역할을 검사하며 모든 회의 조회를 활성 기업으로 제한한다. 외부 AI 허용·월간 토큰 예산·설정을 전송 전에 확인한다. 동시에 생성 중인 회의는 409로 차단한다. 사용자 질문은 호출 전에 저장하며 실패 질문은 failed로 남기고 자동 재시도하지 않는다.
+- 기존 llm_provider의 단일 Chat Completions 호출을 재사용한다. gpt-6.2-sol / medium / 4096, timeout 300초. 저장된 요약·주요 이슈·선택 전략과 관련 근거를 제공하고 추가 조건은 가정으로 구분한다. 스냅샷 경로를 기업 디렉터리와 hash 이름으로 제한하며 스냅샷 미저장을 명시한다. 큰 목록은 12건/제외 건수로 표현하고 입력 과다 시 413으로 중단한다. 신규 계산·ERP/Finance 조회 없음.
+- `backend/tests/test_strategy_meetings.py` 핵심 테스트 2건 통과: 격리 SQLite에서 회의·연속 대화 저장/재조회, 최신 분석 선택 및 회의 분석 ID 고정, 실제 요청 모델·추론·한도·정량 근거 구성, 조회 시 호출 없음, 미인증·다른 기업·VIEWER 차단, 잘못된 전략 차단, 외부 AI 미허용 차단, 호출 실패 보존 및 단일 호출, 생성 중 요청 차단. LLM은 mock으로만 검증했다. 실제 LLM 호출 0회, 운영 DB 및 기존 분석/보고서 변경 없음.
+- 프런트엔드는 이번 범위에서 수정/빌드하지 않았다. 프런트엔드 연결 규격은 `docs/STRATEGY_MEETING_API.md`. final-project 백엔드 재시작 필요(자동 재시작하지 않음). 운영 중 비정상 종료 시 남는 pending/busy 복구는 후속 보완 대상이다. TiDB·DATABASE_URL·환경변수·Finance·ERP·Git 작업 없음.
+
+### 7-3-B AI 경영전략 회의실 UI 및 API 연결 (2026-12-08)
+
+- 기존 `AiAnalysis.jsx` 회의실 탭에 `StrategyMeetingRoom.jsx`를 연결했다. 분석 대상 기간/기준일, 최신 저장 분석 기반 전략 선택, 이전 회의 목록·재조회, 새 전략/종합 회의, 채팅·생성 상태·오류 재조회 및 VIEWER 읽기 전용 처리를 제공한다. 재개 회의는 서버가 반환한 해당 회의의 고정 분석/전략을 표시한다.
+- API 명세의 생성·목록·상세·메시지 전송 경로를 기존 인증 `api` helper로 호출한다. 추천 질문은 현재 선택 전략을 기반으로 구성하며 기업명/수치 하드코딩은 없다. Markdown은 외부 라이브러리나 raw HTML 없이 제목·목록·강조·코드·표와 http(s) 링크만 React text node로 렌더링한다. 재전송은 자동으로 하지 않는다.
+- Context 검토 결과 기존 백엔드는 저장된 심층 분석, 관련 불변 정량 근거, 전략·이슈를 활용했으나 연결된 월간 AI 보고서는 제외하고 있었다. 해당 AnalysisResult ID를 metadata에 가진 기존 AI 보고서가 있을 때만 저장된 report와 report_context를 재사용하도록 `strategy_meeting.py`를 최소 보완했다. 최신 ERP/Finance 조회·LLM 추가 호출 없음.
+- `test_strategy_meetings.py` 2건 통과(저장 분석 및 연결 보고서 Context 포함 확인, API/권한/대화 흐름 기존 검증). 프런트엔드 빌드 성공(665 modules, 기존 500KB 청크 경고). 실제 LLM 호출 0회. 백엔드 테스트용 Provider mock만 사용.
+- 수정: `StrategyMeetingRoom.jsx`, `AiAnalysis.jsx`, `strategy_meeting.py`, `test_strategy_meetings.py`, 본 기록. 브라우저 수동 확인은 미수행. 새 UI는 프런트엔드 재로딩으로 반영 가능하며, 변경된 report Context는 final-project 백엔드 재시작 후 적용된다. API 명세는 `docs/STRATEGY_MEETING_API.md`.
+
+### 7-3-B.1 회의실 프롬프트 및 Context 범위 보완 (2026-12-08)
+
+- 회의실 SYSTEM에 신규 사업 아이디어의 적극 검토, 일반 경영·재무·경제·산업 지식 활용, 확인 기업 데이터/기존 AI 의견/일반 지식/사용자 가정/새 추론의 구분, 최신 정보 미제공 시 사실로 단정 금지, 경영 외 질문 안내를 추가했다.
+- 저장 분석의 전략 선택 시 관련 이슈 외 다른 경영 이슈의 근거 ID도 참조 수집에 포함해 전략 외 분야의 질문에 필요한 저장 evidence를 제외하지 않도록 했다. 선택 전략 집중과 최신 데이터 재조회 금지는 유지한다. 불변 snapshot에 대해 기존 executive_analysis `_context_hash`와 Decimal 직렬화기를 재사용해 identity hash를 검증한다. 실제 최신 저장 분석 46의 292,372바이트 스냅샷에서 재계산 일치 확인.
+- 분석 46 및 연결된 월간 보고서의 실제 회의 Context는 약 126,210자 / 158,398 UTF-8 bytes, 그중 축약한 보고서 본문은 약 11,754자였다. 보고서에서 요약, 분석 제목/의견, exhibit 제목·의견·근거, 전략 실행계획 및 대안만 전달하고 중복 `report_context` registry/차트·표 원자료는 제외한다. 현재 160,000자 제한 안에 들어오며 최초 질문 413을 유발하지 않는다. 대화가 길어져 제한에 도달하면 기존처럼 413 처리한다.
+- 회의실 API 테스트 2건 통과. 실제 LLM 호출 없음. 코드·문서 수정만; 저장 분석·보고서와 DB 데이터 변경 없음. 백엔드 수정이므로 final-project 백엔드 재시작 필요.
+
+### 7-3-B.2 회의실 진입 오류 수정 (2026-12-08)
+
+- 원인: 공통 `api()`는 JSON 본문을 직접 반환하고 회의 목록 API는 `{items,total}`이다. 그러나 UI `loadMeetings()`는 상태만 설정하고 반환값이 없었으며, Promise 결과에서 `list.items`에 접근해 `Cannot read properties of undefined (reading 'items')`가 발생했다.
+- 수정: 로더가 API 응답을 반환하고 `items` 배열을 검증하도록 했다. 초기 분석·목록 조회를 `Promise.allSettled`로 분리해 목록이 비어도 저장 분석으로 새 회의를 시작할 수 있다. 분석 404는 결과 없음 안내, 다른 API 오류는 조회 실패로 구분한다. 기존 AnalysisResult API 응답의 최상위 `analysis` 및 id 46 형식을 그대로 사용한다.
+- 핵심 확인: jsdom API fixture 검증 1건 통과(회의 0건 + 저장 분석 전략이 렌더링되고 새 회의 버튼 유지); 프런트엔드 빌드 통과(665 modules, 기존 청크 크기 경고). LLM 호출 없음.
+- 수정 파일: `frontend/src/components/StrategyMeetingRoom.jsx`, `frontend/scripts/verify-strategy-room-load.mjs`, 본 기록. 백엔드·API 변경 없음, 서버 재시작 불필요. 프런트엔드 새로고침으로 반영.
+
+### 7-3-C AI 경영전략 회의실 UI 개선 (2026-12-08)
+
+- 기존 탭에 기업과 분석 기간, 기준일, 연결 상태를 표시했다. 추천 전략과 이전 회의는 왼쪽에서 찾을 수 있고, 오른쪽은 별도로 스크롤되며 입력 영역은 하단에 남는다. 화면이 좁으면 두 영역을 세로로 배치한다.
+- 기존 분석의 이슈·전략·KPI·전망에서 추천 상담 주제를 구성한다. 첫 자유 질문이나 추천 질문을 보낼 때 회의를 자동 생성하고 선택한 전략 ID를 전달한다. 이전 회의는 조회 API로 열며 익숙한 회차를 다시 선택할 수 있다.
+- Power BI Copilot의 첫 질문 제안과 답변 복사, AlphaSense Generative Search의 근거 확인 흐름을 참고했다. 회의 데이터에서 실제로 일치하는 근거 ID를 찾으면 연결된 분석 항목명과 원본 ID를 펼쳐 보여준다. 확인 가능한 원문 링크는 답변에 저장된 링크를 그대로 사용한다.
+- 사용자·AI 메시지를 구분하고 제목·목록·표를 React 요소로 표시한다. 답변 복사는 저장된 원문을 사용한다. 전송 중 중복 요청을 막고, 실패하면 저장 기록을 재조회해 질문을 다시 입력할 수 있게 한다.
+- 수정 파일은 `StrategyMeetingRoom.jsx`, `StrategyMeetingRoom.css`, `AiAnalysis.jsx`, `verify-strategy-room-load.mjs`이다. 모의 API로 최초 진입·자유 질문·전략 선택과 추천 질문·이전 회의 조회·중복 차단·실패 복구·Markdown·복사를 검증했다. 핵심 검증 1건과 프런트엔드 빌드 통과. 실제 LLM 호출 0회. 백엔드 재시작 불필요.
+
+### 7-2-5.1 전문 웹 경영 보고서 간결화 (2026-12-08)
+
+- 수정: `frontend/src/pages/Reports.jsx`, `frontend/src/components/MonthlyReport.jsx`; 검증: `frontend/scripts/verify-monthly-report-compact.mjs`. 헤더·본문 여백을 줄이고 기존 목차, 조회·생성, 규칙 기반 보고서와 PDF 경로를 유지했다.
+- 요약 메시지 3개, 위험·기회 각각 2개, CEO 결정 첫 항목을 우선 표시하고 나머지는 문장 절단 없이 펼치도록 했다. KPI 6개와 저장된 조건·수치는 보존한다. 분야별로 AI가 선택한 순서의 최대 2개 자료를 기본 표시하고 동일 data_ref/근거의 반복 자료 및 추가 설명은 상세로 제공한다.
+- 전략은 우선순위·전략명·담당·시점·효과 요약표로, 실행 방안·제약·성과 측정은 접이식으로 구성했다. 대안은 간결한 표와 권장안을 표시한다. 문자열 배열 간 연결 ID가 없으므로 대안과 비교 의견을 순서만으로 연결하지 않고 비교 의견·조건을 상세에 보존했다.
+- registry 표는 실제 스칼라 값을 행·열로 표시하고 중첩 자료는 상세 열로 이동했다. 현금흐름 시나리오는 최저 잔액·날짜·부족일·필요 유동성을 비교하며 가정과 대출 명세를 보존한다. 차트 높이는 320→240px, 기본 계열은 같은 유형 최대 3개로 제한하고 금액·수량과 비율은 범례로 전환한다. 행의 단위/통화가 서로 다르면 차트를 비교표로 대체한다. 원본 데이터·tooltip·범례·실적/전망 설명은 유지한다.
+- Finance 사건은 해당 분야/자료의 정확한 evidence_id로 명시적으로 인용된 사건만 우선 표시(최대 3개)하고 나머지 사건과 원문 링크는 상세로 보존했다. 분석 근거·한계는 기본 접힘 상태다. 원본이나 새로운 수치를 생성하지 않았다.
+- 로컬 SQLite 읽기 전용으로 실제 저장 AI 보고서 id 3(원천 AnalysisResult 46)을 읽어 검증했다. 핵심 2건 통과: (1) 요약·위험/기회·CEO 결정·분야 의견·전략 실행/효과/제약/지표·대안 원문 보존, 시나리오 금액 기본 표 노출, 기본 접힘 및 UTF-8; (2) 저장된 재무 registry SVG와 범례 전환, 금액과 비율의 분리 표시. 운영 DB 쓰기·API/LLM 호출 없음.
+- 검증 스크립트의 최초 시도는 큰 저장 Context에 대한 subprocess 출력 버퍼 한도로 중단되어 버퍼만 확장했다. 이후 기본 계열 정렬로 인한 차트 검증 실패를 수정하고 두 검증 모두 통과했다. `npm.cmd run build` 성공(664 modules, 기존 번들 크기 경고). PowerShell의 npm.ps1 실행 정책 차단은 npm.cmd로 해결했다.
+- 한계: 실제 로그인 브라우저의 화면 높이와 읽기 시간은 미측정이므로 변경 전 대비 50~60% 노출량 달성은 수치로 확정하지 않는다. DOM 검증은 상세 접힘과 원문 보존을 확인하는 용도다. 백엔드 변경·재시작 불필요. 추가 LLM 호출 0회, 저장 결과·archive·TiDB 설정 변경 없음.
+
+### 7-2-5 CEO용 인터랙티브 월간 보고서 (2026-12-08)
+
+- `/app/reports`를 경영진 요약·KPI·위험/기회·CEO 결정 사항을 먼저 보여주는 전체 폭 보고서로 구성했다. 목차 이동, AI가 선택한 sections/exhibits 표시, 전략 실행 계획과 대안 비교, 접이식 근거와 Finance 원문 링크를 제공한다. 기존 규칙 기반 보고서는 별도 표시하며 기존 PDF 다운로드를 유지한다.
+- `Reports.jsx`는 기존 인증 API helper로 목록·월별 availability·조회·생성을 호출한다. 유효 분석의 재무월 목록으로 기본 대상 월을 정하고, 최신 유효 AnalysisResult를 해당 월에서 찾는다. 기업·월·결과 ID 하드코딩 없음. 명시적 생성 클릭에만 POST하며 중복 클릭을 막는다. 실패 시 기존 정상 보고서를 유지한다.
+- 생성되는 `reports.content.report_context`에 당시 사용한 registry·KPI·근거·회사·기간을 함께 저장한다. 보고서 렌더링은 이 저장된 자료만 사용하며 현재 ERP/Finance를 재조회하지 않는다. 과거 보고서에 Context가 없으면 미저장 안내를 표시한다. 기존 결과는 수정하지 않았다.
+- `MonthlyReport.jsx`는 선택된 data_ref만 렌더링한다. 실제 다기간 수치 배열은 Recharts 막대/선 혼합 차트, 비율은 별도 %축, 원본 날짜 범위·단위·출처를 표시한다. tooltip과 범례 숨김/표시, 원본 자료 펼치기를 제공한다. 시계열 형태가 아니면 표로 표시하며 보간·목표 추정·새로운 계산을 하지 않는다. 원본 KPI 이름과 검증되지 않은 정의를 임의 연결하지 않는다.
+- Fathom 공개 보고서의 경영진 요약→재무·고객·현금흐름 상세 흐름과 핵심 수치 강조를 참고했다. IBCS의 결론형 제목·실적/전망 구분, Power BI/Tableau의 tooltip·간결한 탐색, AlphaSense의 접이식 근거/원문 확인을 적용했다. 참고: https://www.fathomhq.com/reports 및 https://files.fathomhq.com/sample-reports/Monthly_Management_Report_Lumin_Digital.pdf .
+- 수정 파일: `frontend/src/pages/Reports.jsx`, `frontend/src/components/MonthlyReport.jsx`, `frontend/src/components/LegacyReportContent.jsx`, `backend/app/services/report_editor.py`, `backend/app/routers/reports.py`; 검증 파일: `backend/tests/test_report_web.py`, `frontend/scripts/verify-monthly-report.mjs`.
+- 검증: 격리 테스트 DB에서 mock LLM 응답으로 availability→생성→저장된 Context 조회→동일 결과 재사용을 확인했다. 실제 저장된 Context의 재무 추세로 차트 SVG·범례 및 표·KPI·누락 자료 안내를 jsdom/React로 렌더링했다. 운영 DB에는 테스트 보고서를 저장하지 않았다. 실제 LLM 호출 0회. 프런트엔드 빌드 성공(664 modules, 기존 번들 크기 경고).
+- 제한: 실제 AI 편집 결과는 아직 생성하지 않았으므로 최종 콘텐츠/차트 선택 품질은 사용자의 최초 생성 후 확인해야 한다. 웹 보고서 테스트는 jsdom 기반이며 실제 로그인 브라우저 확인은 미수행. 신규 PDF/이메일·워터폴 전용 차트는 구현하지 않았고 손익 변동은 원본 비교 자료로 표시한다. 백엔드 반영을 위해 final-project 백엔드 재시작 필요(자동 재시작 안 함).
+- 사용자 실행: 백엔드 재시작 후 기존 로그인 상태에서 월간 경영 보고서 메뉴 → 대상 월 선택 → 생성 준비 완료 확인 → 전문 보고서 생성 버튼 1회 클릭. 저장된 보고서 선택/새로고침은 LLM 호출 없음.
+
+
+### Finance EC2 API ?? (2026-12-08)
+
+- ?? `.env`? `FINANCE_API_BASE_URL`? `https://ajb-finance.duckdns.org`? ???? `.env.example` ???? ???? ????. ?? ?? ??? ????. Render?? ?? ??? ????? ???? ??.
+- ?? ??? ?? GET ???? FinanceMarketProvider, ?? ???? UI? ?? ??/?? ??, ?? ?? ? ???? ?? ??? ? Base URL? ???? ????. Finance API ?? ??? Final-project DB? ???? ??? ?? ???. ?? `localhost:8002` ??? ????? ??? ?? ?? ????? ?? ???? ?? ???? ??? ???.
+- ?? ?? GET 3? ??: ????? ?? ???? 48?(HTTP 200), ?? ?? 15?(HTTP 200), ???? ?? ?? 22?(HTTP 200). ?? ?? ?? ????? ??? ???? ?? ???? ?? ???? ??.
+- ?? ?? ??. ?????????? ??? ??. ????? ?? ? ?? ???? ??? ???? ???. ?? ???? ?????, ?? ?? ??? ????? ?? Base URL ?? ????? ?? ???? final-project ??? ???? ????. ?? UI/API ?? ??? ????? ??? ???? ????.
+
+### 7-3-C.1 회의실 사용성 마무리 (2026-12-08)
+
+- 회의실 활성 탭에서만 앱 메인 스크롤을 잠그고, 분석 제목·상위 탭은 고정했다. 남은 영역을 회의실이 채우며 왼쪽 전략/회의 이력과 오른쪽 대화 본문만 내부 스크롤한다. 입력창은 채팅 하단에 고정되고, 좁은 화면은 목록·대화를 별도 행으로 배치한다. 다른 진단 화면에는 스크롤 규칙을 적용하지 않는다.
+- 왼쪽 추천 전략이 최신 저장 AnalysisResult의 `analysis.strategies`에서 온다는 점과 재무 대상 월을 표시한다. 선택 전략의 상담 질문 4개는 연결된 경영 이슈, 실제 실행 방안·시점, 근거와 일치하는 KPI, 기록된 비용·제약 및 기대 효과를 사용한다. 해당 자료가 비어 있으면 일반적인 질문 문구로 대체한다.
+- 수정: `StrategyMeetingRoom.jsx`, `StrategyMeetingRoom.css`, `AiAnalysis.jsx`, 기존 회의실 검증 스크립트. 저장 구조/API 및 백엔드 변경 없음.
+- 검증: 실제 자료를 모사한 React/jsdom 핵심 검증 1건에서 4개 추천 카드와 저장 분석 출처, 문제·실행안·KPI·제약 기반 질문을 확인했다. 프런트엔드 빌드 통과(666 modules, 기존 청크 크기 경고).
+- 실제 LLM 호출 0회. 백엔드 재시작 불필요. 브라우저 새로고침으로 반영.
+
+### 7-3-D 기업 맞춤형 상담 질문 (2026-12-08)
+
+- 기존 분석은 회의실의 **맞춤 질문 생성** 버튼에서 모델 `gpt-6.2-sol / medium`을 한 번 호출한다. 저장 분석, 검증된 불변 Context, 동일 분석에 연결된 월간 보고서가 있으면 그 보고서의 핵심 내용을 사용한다. SQLite `strategy_question_sets`에 기업과 분석 ID를 연결해 저장한다. 생성 중 다른 요청과 완료 후 재호출을 차단하며, 조회에는 LLM을 사용하지 않는다.
+- 신규 심층 분석은 기존 호출에서 `consultation_questions`를 함께 생성해 `AnalysisResult.details.analysis`에 저장한다. 프롬프트 7-3-D, System 2.1, 스키마 1.3을 적용했다. 종합 및 전략별 각 4개, 질문 중복, 전략·이슈·근거 ID를 검증한다. 이전 스키마의 분석과 원본 보고서는 기존 데이터로 조회한다. 로컬 SQLite 읽기 전용 확인에서 분석 46의 기존 불변 Context 해시가 일치했다.
+- 기존 회의실에 분석별 질문 조회, 명시적 생성 및 전략별 카드 전환을 연결했다. 생성 오류 시 일반 추천 질문과 자유 입력을 사용할 수 있다. 수정은 백엔드 `strategy_questions.py`, `strategy_meetings.py`, `strategy_meeting.py`, `executive_analysis.py`, `models.py` 및 프런트엔드 `StrategyMeetingRoom.jsx/.css`에 적용했다.
+- 격리 SQLite·모의 LLM 핵심 검증과 React 회의실 핵심 검증 각 1건, 프런트엔드 빌드 통과. 실제 LLM 호출 0회. 로컬 백엔드를 재시작하면 기존 초기화 경로에서 질문 저장 테이블이 만들어진다.
+
+#### 7-3-D 회의실 UI 추가 반영 (2026-12-08)
+
+- 최초 진입과 새 종합 회의에서 아이콘·제목·안내를 중앙에 배치했다. 하단에서 바로 자유 질문을 보낼 수 있다. 전략을 선택하면 실행 상담 제목과 해결 과제를 보여주고, 저장된 맞춤 질문 4개를 2열로 표시한다. 질문 생성 실패 시 일반 질문이 대체 안내로 표시된다. 상담을 시작하면 채팅 본문이 표시된다.
+- 회의실 입력창의 포커스 표시는 둥근 외곽 테두리와 약한 그림자로 적용했다. 변경 파일은 `StrategyMeetingRoom.jsx`, `StrategyMeetingRoom.css`, `verify-strategy-room-load.mjs`다. 모의 API 기반 회의실 검증 1건 및 프런트엔드 빌드가 통과했다. 실제 LLM 호출 0회.
+
+### 7-3-D.1 맞춤 질문의 길이와 표시 조건 (2026-12-08)
+
+- 로컬 SQLite 읽기 전용 확인에서 분석 ID 46에 내장 질문이 0개였고 별도 저장 테이블도 아직 생성되지 않았다. 기존 UI는 저장 질문 조회가 실패하면 생성 버튼을 재조회 버튼으로 바꾸고 조합 질문을 노출했다. 수정 후 질문 API가 LLM 출처임을 표시하며 회의실은 선택 전략의 저장 질문만 카드로 보여준다. 카드가 없으면 전략 안내 아래 생성 버튼과 자유 입력을 제공한다.
+- 기존 분석용 생성과 신규 심층 분석에 공통으로 종합·전략별 각 1~4개, 질문 최대 3문장, 전략·이슈·근거 ID 검증을 적용했다. 신규 분석 프롬프트는 7-3-D.1(System 2.2)이다. 이전 질문 기록은 원문 및 근거와 함께 조회한다.
+- 분석 46의 기존 회의 3건에는 모두 메시지가 있었다. 목록 API와 전송 직후 목록 표시를 수정해 메시지가 없는 회의는 숨긴다. 기존 회의와 메시지는 보존한다.
+- 핵심 검증 2건과 프런트엔드 빌드 통과. 실제 LLM 호출 0회. 로컬 백엔드 재시작 시 질문 저장 테이블과 변경 API가 적용된다.
+
+### 7-3-D.1 회의실 입력 포커스 스타일 (2026-12-08)
+
+- 회의실 입력창에만 포커스 색상 `#6366B8`, 은은한 2px 외부 강조 및 150ms 전환을 적용했다. 테두리 두께와 둥근 모서리는 유지하며 textarea 기본 파란 outline 제거 규칙을 유지한다.
+
+### 7-4 경영 위험 시뮬레이션 (2026-12-08)
+
+- `/app/simulation`에 자금 및 투자, 재고 및 공급망, 외부환경 위험 탭을 연결했다. 최초 조회에 기준 전망을 보여 주며 계산 뒤 핵심 지표, 차트, 가정, 수치를 비교할 수 있다. 실적 출처와 시연 여부를 화면에 표시한다.
+- 자금은 기존 ERP provider와 `cash_forecast`로 13주 원화 전망을 계산한다. 조달, 설비투자 집행·보류·일정 변경·분할, 수금과 지급일 변경을 지원한다. 기본 전망에는 설비투자가 없으므로 보류 효과는 0원이다. 신규 자금 이자·상환과 대출 만기 연장은 미지원이다.
+- 재고는 기존 BOM·생산·발주 기반 `inventory_analysis`를 사용한다. 확정·전체 계획, 기존 입고일 변경·분할, 추가 구매를 지원한다. 비용은 확인된 거래 단가가 있을 때 산출한다. 생산계획 자체 변경 및 납품 차질 수량은 미지원이다.
+- 외부환경은 기존 시나리오 프리셋과 내부 위험 등급 기준을 재사용한다. 환율의 순외화 노출, 변동금리 원금과 적용 기간, 환율 효과를 제외한 원자재 가격, 변동비 차감 후 매출 효과를 구분한다. 원화로 검증된 외화 유입·유출 합계가 없으면 사용자 가정을 입력해야 한다.
+- `simulation_runs`에 기업별 조건과 결과를 선택 저장한다. 추천 전략에서 이동하면 분석·전략 ID를 검증하여 기록에 연결하고 ERP 전망 기준일을 별도 표시한다. SQLite 백엔드 재시작 시 테이블이 생성된다.
+- ERP v4 검증에서 무변경 현금 일말 잔액 92개가 기존 전망과 일치했다. 조달 5억 원과 설비투자 4.5억 원, 수금일 3일 연기 사례의 최저 잔액은 -24.82억 원에서 -24.32억 원, 추가 필요 유동성은 34.82억 원에서 34.32억 원이었다. 구리 680kg 추가 입고로 최대 부족량은 679.5kg에서 0kg으로 감소했다. 핵심 API 검증 2건 및 프런트엔드 빌드 통과. 실제 LLM 호출 0회.
+- 기준 전망 비교, 자금과 수금 일정, 입고 조건 및 수치 슬라이더 설계에 참고했다. [Fathom](https://support.fathomhq.com/en/articles/9487016-forecast-what-ifs) · [Agicap](https://agicap.com/en-us/features/cashflow-forecast/) · [Anaplan](https://www.anaplan.com/solutions/supply-planning-software/) · [Power BI](https://learn.microsoft.com/en-us/power-bi/transform-model/desktop-what-if)
+
+### 7-4-B 시뮬레이션과 전략 회의 연결
+
+- 탭 상태가 바뀐 첫 렌더에서 이전 탭의 `baseline`이 남아 있었다. 재고 탭은 현금 응답에 없는 `options.materials.map`에 접근했고, 외부환경 탭도 이전 응답에 없는 옵션을 읽었다. 요청 URL과 응답 종류를 확인해 현재 탭에 맞는 응답만 표시한다. 조회 중, 원천 자료 없음, 요청·응답 오류를 각각 표시한다.
+- 추천 전략과 상담 화면에서 시뮬레이션으로 이동할 수 있다. 저장된 근거 ID로 관련 탭을 선택하고 전략명, 관련 문제, 분석과 계산 기준일을 표시한다. 투자 금액·일자와 입고량·예정일을 원천 데이터에서 표시한다. 날짜와 입력 검증을 통과한 구조화 조건만 시작값에 쓰며, 현재 분석 46의 전략에는 구조화된 변경값이 없다.
+- 시작된 회의에서 계산하면 조건과 결과를 저장한다. 첨부 버튼은 같은 기업·분석·전략·회의를 검증한 뒤 `meeting_simulations`에 연결하고 기존 회의로 돌아간다. 첨부 여러 건, 중복 첨부 방지, 요약 카드, 상세 재조회와 대화 보존을 지원한다. 다음 상담에는 기준일·기간·조건·비교 KPI·계산 한계를 포함한 요약을 전달한다.
+- 시뮬레이션 이력 API는 분석 및 전략 ID로 조회할 수 있다. 의사결정·후속 조치 화면과 보고서 편집 연결은 이번 범위에 포함하지 않았다. 기존 분석과 보고서를 재생성하지 않았으며 실제 LLM 호출은 0회다.
+- 핵심 검증 2건 통과. 모의 브라우저에서 세 탭과 지연 응답, 자료 없음과 오류, 회의 복귀와 카드 표시를 확인했다. API에서 저장·중복 첨부·권한과 전략 검증·기존 대화·상담 입력을 검증했다. 프런트엔드 빌드 통과. 새 연결 테이블과 API 적용을 위해 로컬 백엔드 재시작이 필요하다.
+
+## GitHub develop 통합 사전 점검 (2026-12-08)
+
+- 현재 브랜치 `final_AJB` (`e6ef67d`), remote `origin`은 `https://github.com/tjdrms8353-spec/final-project.git`. `git fetch origin` 성공; `origin/develop` 최신은 `8f795c4`. 현재 브랜치는 develop보다 3개 커밋 앞서고 17개 커밋 뒤처져 있다. 작업 트리 미커밋 변경 및 미추적 파일이 있어 아직 통합 준비 완료 상태가 아니다. 이번 점검에서 commit/push/merge/rebase는 수행하지 않았다.
+- 미커밋 파일은 `.env.example`, 백엔드 `main.py/models.py/management_analysis.py/reports.py/simulation.py`, 관련 분석 서비스·테스트, `AiAnalysis.jsx/Reports.jsx/Simulation.jsx`, 회의실·보고서·시뮬레이션 신규 컴포넌트/API 서비스 및 검증 스크립트다. 한빛세미텍 `demo_data` v1~v3와 보고서/회의 API 문서도 미추적이다. ERP v4 데이터 및 기존 생성기·가이드는 현재 개인 브랜치에 추적되고 있다. 새 `StrategyMeeting`, `MeetingSimulation`, `SimulationRun`, 질문 저장 모델은 `models.py` 및 SQLite 개발용 `Base.metadata.create_all`에 포함된다.
+- 비밀정보: 루트 `.env`는 `.gitignore`로 제외되며 현재 Git 추적되지 않는다. `backend/data/`의 SQLite DB도 ignore되어 추적되지 않는다. `.env.example`에는 설정 이름과 예시만 둬야 한다. 다만 `.gitignore`가 `docs/validation/`을 제외하지 않는다. 실제 기업 분석/보고서 검토 자료와 임시 응답 등 15개가 이미 개인 브랜치 Git 이력에 추적되고 있고, V3 분석 및 보고서 편집 자료 4개는 미추적 상태다. 이 파일들은 개인 영업정보·응답 원문을 포함할 수 있으므로 팀 통합 후보에서 제외해야 한다. 로컬 보존 요청에 따라 파일은 삭제하거나 이력은 변경하지 않았다. 이 보안 정리가 완료되기 전에는 브랜치 통합을 보류한다.
+- 통합 충돌 가능성이 높은 겹침 파일은 `.env.example`, `backend/app/main.py`, `backend/app/models.py`, `docs/DEVELOPMENT_PROGRESS.md`다. 원격 develop은 사업자 인증·내부 데이터 관리·대시보드·마이그레이션 및 보고서 PDF 관련 변경을 포함하므로 해당 기능과 개인 기능을 함께 보존하는 병합 검토가 필요하다.
+- Finance 기본값은 `http://127.0.0.1:8002`이며 `.env.example`에 `FINANCE_API_BASE_URL`이 문서화되어 있다. `render.yaml`에는 이 환경변수가 없어 Render에서 별도 설정하지 않으면 localhost 기본값을 사용한다. 배포 전 `FINANCE_API_BASE_URL=https://ajb-finance.duckdns.org` 설정이 필요하다. Docker 시작 시 `alembic upgrade head`를 실행하지만 현재 migration 디렉터리에 신규 시뮬레이션/회의 테이블 migration이 없어 운영 DB 반영 전 migration 추가가 필요하다.
+- 기존 보류 사항을 유지한다. 내일 진행: (1) 위험 시뮬레이션 최종 기능 및 양방향 연결 검증, (2) 알림 센터 고도화, (3) 의사결정 및 후속 조치 구현, (4) 보고서와 시뮬레이션 연결 확인. 기존 실제 브라우저 검증 및 분석/보고서 후속 보완 항목은 종전 기록을 덮어쓰지 않고 유지한다.
+- 검증: `git status`, ignore/tracked 파일, 브랜치 이력·변경 경로, Render 및 Alembic 설정만 확인했다. 테스트·빌드·서버·DB 변경 없음.
+## 2026-12-08 — develop 최종 반영 확인
+
+- 최신 develop 기준에 공유 대상 작업만 반영했다. 원본 개인 브랜치의 커밋, 작업 트리, DB 및 개인 검증 자료를 보존했다. 추적된 검증 자료 15개와 미추적 검증 자료 4개, ERP v1~v3, 로컬 DB 및 비밀 설정은 통합에서 제외했다.
+- 팀의 사업자 승인 및 재인증, 내부 데이터와 월별 마감 상태·이력 링크를 AI 경영 분석, 월간 보고서, 전략 회의, 시뮬레이션 기능과 연결했다. 기존 ERP v4 패키지에는 Git 줄 끝 설정을 적용해 Windows에서도 manifest 해시를 보존한다.
+- 분석·보고서는 기존 테이블을 사용한다. Alembic 단일 head `f04c719a2e63`에서 팀과 기업 분석 설정 분기를 연결하고 시뮬레이션, 회의, 메시지, 추천 질문, 회의·시뮬레이션 연결 테이블을 추가한다.
+- Render 백엔드에 공개 Finance API 주소를 지정하고 Docker 빌드에 ERP v4 패키지를 포함했다. 기존 운영용 DB 설정은 유지한다. 로컬 파일에 저장되는 분석 스냅샷·응답 아카이브는 기존 저장 방식을 유지한다.
+- 프런트엔드 빌드, 백엔드 import, 격리 SQLite의 팀 버전에서 새 head로 업그레이드, 회의·시뮬레이션 연결 및 보고서 저장·재사용 핵심 검증 각 1건을 통과했다. 실제 LLM 호출은 없었다.
+- 내일은 위험 시뮬레이션 및 회의 양방향 연결의 브라우저 최종 검증, 알림 센터 고도화, 의사결정과 후속 조치 구현, 보고서와 시뮬레이션 연결을 진행한다. 기존 보류 항목은 유지한다.
+- GitHub `develop`과 `integrate/final-ajb-develop`에 `5d7215c52c7a707247f420d9bb18f17b11d89c15`를 반영했다. 푸시 직전의 develop은 `8f795c4`였다. Render 서비스의 실제 배포 및 운영 DB는 검증 범위에 포함하지 않았다.
