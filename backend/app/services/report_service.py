@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from ..config import DATA_DIR
 from ..models import (
     AnalysisResult, AuditLog, Company, Decision, FollowUp, FinancialMonthly,
-    MarketSeries, NewsItem, Notification, NotificationSetting, Report, RiskAlert,
+    MarketSeries, NewsItem, Notification, NotificationDelivery,
+    NotificationSetting, Report, RiskAlert,
 )
 from ..utils import company_or_common, fmt_krw, month_range, prev_month
 from .analysis_engine import compute_kpis
@@ -415,8 +416,28 @@ def render_pdf(content: dict, report_id: int) -> str:
     return str(path)
 
 
-def _report_email_body(content: dict) -> str:
-    """월간 보고서 이메일 본문 — KPI·재무·알림 요약을 텍스트로 구성."""
+def _report_email_body(content: dict, company_name: str = "") -> str:
+    """월간 보고서 이메일 본문 — 저장 보고서 유형별로 구성한다.
+
+    AI CEO 보고서(monthly_management)는 자체 구조(제목·총평·핵심 메시지)를
+    사용하고, 규칙 기반 보고서는 기존 KPI·재무·알림 요약을 사용한다.
+    """
+    if (content or {}).get("report_type") == "monthly_management":
+        rep = content.get("report") or {}
+        es = rep.get("executive_summary") or {}
+        lines = [rep.get("report_title") or f"{company_name} 월간 경영 보고서", ""]
+        if rep.get("report_subtitle"):
+            lines += [rep["report_subtitle"], ""]
+        if es.get("headline"):
+            lines += ["[핵심 판단]", es["headline"], ""]
+        if es.get("overall_judgment"):
+            lines += [es["overall_judgment"], ""]
+        key_messages = es.get("key_messages") or []
+        if key_messages:
+            lines += ["[주요 메시지]"] + [f"- {m}" for m in key_messages[:5]] + [""]
+        lines.append("전체 보고서(경영 분석·전략 실행 계획 포함)는 첨부 PDF 또는 월간 경영 보고서 메뉴에서 확인할 수 있습니다.")
+        return "\n".join(lines)
+
     k = content.get("kpi_summary") or {}
     fin = content.get("monthly_financial") or {}
     lines = [
@@ -451,49 +472,235 @@ def _report_email_body(content: dict) -> str:
     return "\n".join(lines)
 
 
-def dispatch_monthly_reports(db: Session) -> list[Report]:
-    """이전 달 월간 보고서를 자동 생성하고 이메일 발송 큐에 등록한다.
+def _base_pdf(report_id: int):
+    """한글 폰트·바닥글이 설정된 FPDF와 출력 헬퍼 — 규칙/AI 렌더러 공용."""
+    from fpdf import FPDF
 
-    스케줄러에서 매 틱 호출 — (기업, 기간)별 자동 보고서가 이미 있으면 건너뛰어
-    중복 생성·발송되지 않는다. 알림 설정 email_enabled가 꺼진 기업은
-    보고서만 생성하고 발송하지 않는다. PDF 첨부는 폰트가 있어 생성된 경우만.
+    class PDF(FPDF):
+        def footer(self):
+            self.set_y(-12)
+            self.set_font("korean" if _font_path() else "helvetica", "", 8)
+            self.cell(0, 8, f"dayribbon 데모 보고서 #{report_id} - 내부 검토용", align="C")
+
+    pdf = PDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    font = _font_path()
+    if font:
+        pdf.add_font("korean", "", font)
+        pdf.add_font("korean", "B", font)
+        pdf.set_font("korean", "", 10)
+    else:
+        pdf.set_font("helvetica", "", 10)
+
+    def w(t, h=5):
+        pdf.multi_cell(0, h, str(t), new_x="LMARGIN", new_y="NEXT")
+
+    def heading(t):
+        pdf.ln(1)
+        w(t, 6)
+
+    return pdf, w, heading
+
+
+def render_management_pdf_bytes(content: dict, report_id: int,
+                                period: str = "") -> bytes:
+    """CEO 월간 경영 보고서(monthly_management)의 저장 content를 PDF로 출력한다.
+
+    웹 화면과 동일한 저장 내용(총평·섹션·전시물·실행 계획·근거)을 구조화해 담는다.
+    차트 시각화는 텍스트 제목·해설로 대체한다.
+    """
+    pdf, w, heading = _base_pdf(report_id)
+    rep = content.get("report") or {}
+    meta = content.get("metadata") or {}
+
+    w(rep.get("report_title") or "월간 경영 보고서", 8)
+    if rep.get("report_subtitle"):
+        w(rep["report_subtitle"])
+    pdf.ln(2)
+    w(f"기간: {period or content.get('period') or ''}  |  "
+      f"분석 기준: {meta.get('analysis_display_id') or '-'}  |  "
+      f"엔진: {meta.get('generated_by') or '-'}")
+    pdf.ln(4)
+
+    es = rep.get("executive_summary") or {}
+    if es:
+        heading("■ 경영 총평")
+        if es.get("headline"):
+            w(es["headline"], 6)
+        if es.get("overall_judgment"):
+            w(es["overall_judgment"])
+        for m in es.get("key_messages") or []:
+            w(f"- {m}")
+        issues = es.get("key_issues") or []
+        if issues:
+            pdf.ln(1)
+            w("주요 경영 이슈", 6)
+            for x in issues:
+                if isinstance(x, dict):
+                    w(f"- {x.get('title') or x.get('issue_id') or ''}: "
+                      f"{x.get('problem') or ''} "
+                      f"(규모: {x.get('scale') or '-'} / 시점: {x.get('timing') or '-'})")
+                else:
+                    w(f"- {x}")
+        for label, items in (("기타 관찰 위험", es.get("key_risks")),
+                             ("주요 성장 기회", es.get("growth_opportunities")),
+                             ("CEO 의사결정 사항", es.get("ceo_decisions"))):
+            if items:
+                pdf.ln(1)
+                w(label, 6)
+                for v in items:
+                    if isinstance(v, dict):
+                        w(f"- {v.get('title') or v.get('decision') or ''} "
+                          f"{v.get('timing') or v.get('rationale') or v.get('basis') or ''}")
+                    else:
+                        w(f"- {v}")
+        pdf.ln(4)
+
+    for s in rep.get("sections") or []:
+        heading(f"■ {s.get('title') or s.get('section_id') or '섹션'}")
+        if s.get("headline"):
+            w(s["headline"], 6)
+        if s.get("short_commentary"):
+            w(s["short_commentary"])
+        for p in s.get("key_points") or []:
+            w(f"- {p}")
+        for e in s.get("exhibits") or []:
+            if e.get("title"):
+                w(f"  · {e['title']}")
+            if e.get("commentary"):
+                w(f"    {e['commentary']}")
+        pdf.ln(3)
+
+    plans = rep.get("strategy_action_plan") or []
+    if plans:
+        heading("■ 전략 실행 계획")
+        for p in plans:
+            w(f"- [{p.get('priority') or '-'}] {p.get('problem') or ''}")
+            for act in p.get("actions") or []:
+                w(f"    · {act}")
+            if p.get("department"):
+                w(f"    담당: {p['department']} | 시기: {p.get('timing') or '-'}")
+            if p.get("ceo_approval"):
+                w(f"    CEO 결재 요청: {p['ceo_approval']}")
+        pdf.ln(4)
+
+    alt = rep.get("alternative_comparisons") or []
+    if alt:
+        heading("■ 의사결정 대안 비교")
+        for a in alt:
+            w(f"- {a.get('decision') or ''}")
+            if a.get("recommendation"):
+                w(f"    권고: {a['recommendation']}")
+            for cond in a.get("conditions") or []:
+                w(f"    조건: {cond}")
+        pdf.ln(4)
+
+    ev = rep.get("evidence_and_limits") or {}
+    if ev.get("key_evidence"):
+        heading("■ 근거")
+        for e in ev["key_evidence"]:
+            w(f"- {e}")
+    if ev.get("inconsistencies"):
+        heading("■ 자료 불일치")
+        for e in ev["inconsistencies"]:
+            w(f"- {e}")
+    if ev.get("limitations"):
+        heading("■ 한계·전제")
+        for e in ev["limitations"]:
+            w(f"- {e}")
+
+    pdf.ln(6)
+    w("※ 본 PDF는 저장된 CEO 월간 경영 보고서와 동일한 내용을 출력한 문서입니다.")
+    return bytes(pdf.output())
+
+
+def report_pdf_bytes(report: Report) -> bytes:
+    """저장 보고서의 PDF 바이트 — content 유형에 맞는 렌더러로 생성한다.
+
+    파일시스템 pdf_path가 유실돼도 저장된 content에서 항상 재생성할 수 있어
+    Cloud Run 재시작·인스턴스 교체와 무관하게 첨부를 확보한다(AI·보고서 재생성 아님).
+    """
+    content = report.content or {}
+    if content.get("report_type") == "monthly_management":
+        return render_management_pdf_bytes(content, report.id, report.period or "")
+    path = report.pdf_path if (report.pdf_path and os.path.exists(report.pdf_path)) \
+        else render_pdf(content, report.id)
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def enqueue_report_email(db: Session, company: Company, report: Report) -> int:
+    """저장된 보고서를 이메일 발송 큐에 등록한다. 등록 건수 반환.
+
+    - attachment_path를 'report:{id}' 마커로 기록 — 발송 워커가 해당 보고서의
+      저장 content에서 PDF를 렌더링해 첨부한다(파일 경로 의존 제거).
+    - 동일 보고서+수신자의 pending/sent 발송 건이 있으면 건너뛴다.
     """
     from .delivery_service import _email_recipients, enqueue_delivery
+    marker = f"report:{report.id}"
+    queued = 0
+    for addr in _email_recipients(db, company.id):
+        dup = (db.query(NotificationDelivery)
+               .filter(NotificationDelivery.company_id == company.id,
+                       NotificationDelivery.channel == "email",
+                       NotificationDelivery.address == addr,
+                       NotificationDelivery.attachment_path == marker,
+                       NotificationDelivery.status.in_(("pending", "sent")))
+               .first())
+        if dup:
+            continue
+        enqueue_delivery(db, company.id, "email", addr,
+                         f"{company.name} {report.period} 월간 경영 보고서",
+                         _report_email_body(report.content or {}, company.name),
+                         attachment_path=marker)
+        queued += 1
+    return queued
 
+
+def dispatch_monthly_reports(db: Session) -> list[Report]:
+    """이전 달 월간 보고서의 자동 이메일 발송을 관리한다.
+
+    - 해당 기간의 저장 보고서가 있으면 작성자와 무관하게 최신 1건을 재사용해
+      발송한다 — 같은 월의 중복 보고서를 만들지 않는다.
+    - 저장 보고서가 없을 때만 기존 자동 생성 경로(외부 AI 허용 시 AI, 아니면
+      규칙 기반)로 생성한다. 이메일을 위해 별도 보고서를 만들지 않는다.
+    - 실제 발송은 report:{id} 마커로 중복 차단된다(재시작 후에도 1회만).
+    - 반환값은 이번 호출에서 새로 생성되거나 발송 큐에 적재된 보고서 —
+      모든 건이 중복 차단된 재호출은 빈 목록이다.
+    """
     period = (datetime.utcnow().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
     out = []
     for c in db.query(Company).all():
-        exists = (db.query(Report)
-                  .filter(Report.company_id == c.id, Report.period == period,
-                          Report.created_by == "시스템 자동")
-                  .first())
-        if exists:
-            continue
-        # 해당 월의 검증된 완료 AI 분석이 있고 외부 AI가 허용되면 통합 AI 보고서를 생성하고,
-        # 없거나 실패하면 기존 규칙 기반 자동 보고서를 생성한다(임의 분석은 사용하지 않는다).
-        r = None
-        if getattr(c, "allow_external_ai", False):
-            from .report_editor import generate_monthly_ai_report
-            try:
-                r, _ = generate_monthly_ai_report(db, c.id, period, "시스템 자동")
-            except LookupError:
-                pass
-            except ValueError as exc:
-                logger.warning("CEO 월간 보고서 자동 생성 조건 또는 검증 실패 (기업 %s, %s): %s — 규칙 기반(AI 미사용)으로 대체합니다.",
-                               c.id, period, exc)
-            except Exception:
-                logger.exception("통합 AI 월간 보고서 자동 생성 실패 (기업 %s, %s) — 규칙 기반으로 대체합니다.",
-                                 c.id, period)
-        if r is None:
-            r = create_report(db, c.id, period, "시스템 자동")
+        rep = (db.query(Report)
+               .filter(Report.company_id == c.id, Report.period == period)
+               .order_by(Report.created_at.desc(), Report.id.desc())
+               .first())
+        newly_created = rep is None
+        if rep is None:
+            # 해당 월의 검증된 완료 AI 분석이 있고 외부 AI가 허용되면 통합 AI 보고서를 생성하고,
+            # 없거나 실패하면 기존 규칙 기반 자동 보고서를 생성한다(임의 분석은 사용하지 않는다).
+            if getattr(c, "allow_external_ai", False):
+                from .report_editor import generate_monthly_ai_report
+                try:
+                    rep, _ = generate_monthly_ai_report(db, c.id, period, "시스템 자동")
+                except LookupError:
+                    pass
+                except ValueError as exc:
+                    logger.warning("CEO 월간 보고서 자동 생성 조건 또는 검증 실패 (기업 %s, %s): %s — 규칙 기반(AI 미사용)으로 대체합니다.",
+                                   c.id, period, exc)
+                except Exception:
+                    logger.exception("통합 AI 월간 보고서 자동 생성 실패 (기업 %s, %s) — 규칙 기반으로 대체합니다.",
+                                     c.id, period)
+            if rep is None:
+                rep = create_report(db, c.id, period, "시스템 자동")
         st = (db.query(NotificationSetting)
               .filter(NotificationSetting.company_id == c.id).first())
+        queued = 0
         if not st or st.email_enabled:
-            for addr in _email_recipients(db, c.id):
-                enqueue_delivery(
-                    db, c.id, "email", addr,
-                    f"{c.name} {period} 월간 경영 보고서",
-                    _report_email_body(r.content),
-                    attachment_path=r.pdf_path or "")
-        out.append(r)
+            queued = enqueue_report_email(db, c, rep)
+        if newly_created or queued:
+            out.append(rep)
+    if out:
+        db.flush()
     return out

@@ -30,6 +30,7 @@ export default function Alerts() {
   const [status, setStatus] = useState('all')
   const [severity, setSeverity] = useState('all')
   const [category, setCategory] = useState('all')
+  const [cls, setCls] = useState('all')
   const [sort, setSort] = useState('recent')
 
   const load = () => {
@@ -67,11 +68,12 @@ export default function Alerts() {
     const items = (alerts?.items || []).filter(a =>
       (status === 'all' || (status === 'unread' ? a.status === 'unread' : a.status !== 'unread')) &&
       (severity === 'all' || a.severity === severity) &&
-      (category === 'all' || a.category === category))
+      (category === 'all' || a.category === category) &&
+      (cls === 'all' || a.alert_class === cls))
     return items.sort((a, b) => sort === 'severity'
       ? (severityRank[a.severity] ?? 9) - (severityRank[b.severity] ?? 9) || String(b.created_at).localeCompare(String(a.created_at))
       : String(b.created_at).localeCompare(String(a.created_at)))
-  }, [alerts, status, severity, category, sort])
+  }, [alerts, status, severity, category, cls, sort])
 
   return (
     <div className="space-y-5">
@@ -88,6 +90,13 @@ export default function Alerts() {
 
       <div className="flex gap-2 border-b border-slate-200">{[['all','전체',alerts?.summary?.total],['unread','미확인',alerts?.summary?.unread],['done','확인 완료',alerts?.summary?.acknowledged]].map(([key,label,count]) => <button key={key} onClick={() => setStatus(key)} className={`border-b-2 px-3 py-2 text-sm font-medium ${status===key?'border-brand-600 text-brand-700':'border-transparent text-slate-500'}`}>{label} {count ?? 0}</button>)}</div>
 
+      <div className="flex flex-wrap gap-2" aria-label="경영 분류">
+        {[['all', '전체 분류'], ['내부 경영', '내부 경영'], ['외부 환경', '외부 환경'], ['종합 경영', '종합 경영']].map(([key, label]) => {
+          const n = key === 'all' ? (alerts?.items || []).length : (alerts?.items || []).filter(x => x.alert_class === key).length
+          return <button key={key} onClick={() => setCls(key)} className={`rounded-full border px-3 py-1.5 text-xs font-medium ${cls === key ? 'border-brand-600 bg-brand-50 text-brand-700' : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400'}`}>{label} {n}</button>
+        })}
+      </div>
+
       <div className="flex flex-wrap gap-2">
         <select aria-label="중요도" value={severity} onChange={e => setSeverity(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"><option value="all">전체 중요도</option>{['심각', '위험', '주의', '관심'].map(s => <option key={s}>{s}</option>)}</select>
         <select aria-label="위험 유형" value={category} onChange={e => setCategory(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"><option value="all">전체 유형</option>{(alerts?.categories || []).map(c => <option key={c}>{c}</option>)}</select>
@@ -101,7 +110,7 @@ export default function Alerts() {
           const target = relatedPath(a)
           return <Card key={a.id} className={`border-l-4 p-4 ${a.severity === '심각' ? 'border-l-rose-600' : a.severity === '위험' ? 'border-l-rose-400' : a.severity === '주의' ? 'border-l-amber-400' : 'border-l-slate-300'}`}>
             <div className="flex flex-wrap items-start gap-3"><SeverityBadge severity={a.severity} />
-              <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold text-slate-900">{a.title}</h2><Badge tone="slate">{a.category}</Badge><Badge tone={a.status === 'unread' ? 'blue' : 'slate'}>{STATUS_LABEL[a.status] || a.status}</Badge></div>
+              <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold text-slate-900">{a.title}</h2>{a.alert_class && <Badge tone="purple">{a.alert_class}</Badge>}<Badge tone="slate">{a.category}</Badge><Badge tone={a.status === 'unread' ? 'blue' : 'slate'}>{STATUS_LABEL[a.status] || a.status}</Badge></div>
                 <p className="mt-2 whitespace-pre-line text-sm leading-6 text-slate-600">{a.message}</p>
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400"><span>발생 {fmtDate(a.created_at)}</span>{a.basis_date && <span>데이터 기준 {a.basis_date}</span>}</div>
                 <div className="mt-3 flex flex-wrap gap-2">{target && <button onClick={() => navigate(target)} className="rounded-lg border border-brand-200 px-3 py-1.5 text-xs font-medium text-brand-700 hover:bg-brand-50">관련 분석 열기 →</button>}

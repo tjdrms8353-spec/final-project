@@ -218,8 +218,15 @@ def get_pdf(report_id: int, user: User = Depends(get_current_user),
         # 재생성한다 — AI 재호출 없이 당시 보고서 내용 그대로 출력한다.
         if r.content:
             try:
-                from ..services.report_service import render_pdf
-                r.pdf_path = render_pdf(r.content, r.id)
+                from ..services.report_service import (REPORT_DIR, render_pdf,
+                                                     render_management_pdf_bytes)
+                if (r.content or {}).get("report_type") == "monthly_management":
+                    path = REPORT_DIR / f"report_{r.id}_{r.period}.pdf"
+                    path.write_bytes(render_management_pdf_bytes(r.content, r.id,
+                                                                 r.period or ""))
+                    r.pdf_path = str(path)
+                else:
+                    r.pdf_path = render_pdf(r.content, r.id)
                 db.commit()
             except Exception:
                 db.rollback()
@@ -229,3 +236,27 @@ def get_pdf(report_id: int, user: User = Depends(get_current_user),
     db.commit()
     return FileResponse(r.pdf_path, media_type="application/pdf",
                         filename=os.path.basename(r.pdf_path))
+
+
+@router.post("/{report_id}/send-email")
+def send_report_email(report_id: int, user: User = Depends(require_write),
+                      db: Session = Depends(get_db)):
+    """조회 중인 저장 보고서를 이메일 발송 큐에 등록한다.
+
+    재생성 없이 저장된 content를 사용하고, PDF 첨부는 발송 시점에 해당 보고서의
+    렌더러로 생성한다. 동일 보고서·수신자의 중복 발송 건은 큐에서 차단된다.
+    """
+    r = db.get(Report, report_id)
+    if not r or r.company_id != user.company_id:
+        raise HTTPException(404, "보고서를 찾을 수 없습니다.")
+    company = db.get(Company, r.company_id)
+    from ..services.report_service import enqueue_report_email
+    queued = enqueue_report_email(db, company, r)
+    audit(db, user, "REPORT_EMAIL", "report", r.id,
+          f"이메일 발송 큐 등록 {queued}건")
+    db.commit()
+    if queued:
+        note = "발송 큐에 등록되었습니다. 이메일 채널이 설정되어 있으면 자동 발송됩니다."
+    else:
+        note = "동일 보고서의 대기·발송 건이 이미 있거나, 등록된 이메일 수신자가 없습니다."
+    return {"report_id": r.id, "queued": queued, "note": note}

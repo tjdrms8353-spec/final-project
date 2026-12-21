@@ -15,6 +15,19 @@ router = APIRouter(prefix="/api", tags=["alerts"])
 
 SEVERITY_ORDER = {"심각": 0, "위험": 1, "주의": 2, "관심": 3, "정상": 4}
 
+# 경미한 관찰성 등급 — 기본 목록에서는 제외하고 include_minor=1로만 조회한다.
+_MINOR_SEVERITIES = ("관심", "정상")
+
+
+def _alert_class(related_type: str) -> str:
+    """알림의 경영 분류 — 저장값이 아니라 식별자 접두사에서 파생한다."""
+    rt = related_type or ""
+    if rt.startswith(("analysis:", "decision:")):
+        return "종합 경영"
+    if rt.startswith(("risk:fx:", "news_item:")):
+        return "외부 환경"
+    return "내부 경영"
+
 
 def _filter_current_news_alerts(db, company_id, rows):
     """news_item:* 알림은 연결 뉴스가 현재도 유효한 경우만 남긴다.
@@ -48,7 +61,7 @@ def _filter_current_news_alerts(db, company_id, rows):
 
 @router.get("/alerts")
 def list_alerts(status: str | None = None, severity: str | None = None,
-                category: str | None = None,
+                category: str | None = None, include_minor: bool = False,
                 user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     # 기본 목록·집계는 현재 유효한 위험만 — 해소(resolved)된 알림과
     # 식별자 없는 레거시 샘플 알림(related_type='')은 제외한다.
@@ -63,6 +76,11 @@ def list_alerts(status: str | None = None, severity: str | None = None,
         base = base.filter(~RiskAlert.related_type.startswith("risk:erp:"))
     all_rows = base.order_by(RiskAlert.created_at.desc()).all()
     all_rows = _filter_current_news_alerts(db, user.company_id, all_rows)
+    # CEO 핵심 알림 — 관심·정상 등급의 일상 관찰 항목은 기본 목록에서 제외한다
+    # (사용자가 확인 완료 처리한 이력은 보존한다).
+    if not include_minor:
+        all_rows = [a for a in all_rows
+                    if a.severity not in _MINOR_SEVERITIES or a.status == "acknowledged"]
     unread = sum(a.status == "unread" for a in all_rows)
     acknowledged = len(all_rows) - unread
     urgent = sum(a.status == "unread" and a.severity in ("심각", "위험") for a in all_rows)
@@ -86,6 +104,7 @@ def list_alerts(status: str | None = None, severity: str | None = None,
             "id": a.id, "severity": a.severity, "category": a.category,
             "title": a.title, "message": a.message, "status": a.status,
             "related_type": a.related_type, "related_id": a.related_id,
+            "alert_class": _alert_class(a.related_type),
             "basis_date": (None if a.related_type.startswith(("risk:erp:", "risk:kpi:")) else a.related_type.rsplit(":", 1)[-1]) if a.related_type.startswith("risk:") else None,
             "created_at": a.created_at.isoformat() if a.created_at else "",
         } for a in rows],

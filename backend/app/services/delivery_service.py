@@ -186,11 +186,27 @@ def process_pending_deliveries(db: Session, limit: int = 20) -> dict:
             counts["failed"] += 1
             continue
         if d.channel == "email":
-            attachments = None
-            if d.attachment_path and os.path.exists(d.attachment_path):
-                attachments = [(os.path.basename(d.attachment_path),
-                                open(d.attachment_path, "rb").read())]
-            ok, err = send_email(d.address, d.title, d.message, attachments)
+            ap = d.attachment_path or ""
+            if ap.startswith("report:"):
+                # 보고서 마커 — 저장 content에서 PDF를 생성해 첨부한다.
+                # 파일시스템 경로에 의존하지 않아 재시작·인스턴스 교체 후에도 확보된다.
+                try:
+                    from ..models import Report
+                    from .report_service import report_pdf_bytes
+                    rep = db.get(Report, int(ap.split(":", 1)[1]))
+                    if rep is None or rep.company_id != d.company_id:
+                        ok, err = False, f"첨부 보고서를 찾을 수 없습니다: {ap}"
+                    else:
+                        attachments = [(f"{rep.title or 'report'}.pdf",
+                                        report_pdf_bytes(rep))]
+                        ok, err = send_email(d.address, d.title, d.message, attachments)
+                except Exception as e:
+                    ok, err = False, f"{type(e).__name__}: {e}"[:500]
+            else:
+                attachments = None
+                if ap and os.path.exists(ap):
+                    attachments = [(os.path.basename(ap), open(ap, "rb").read())]
+                ok, err = send_email(d.address, d.title, d.message, attachments)
         elif d.channel == "kakao":
             ok, err = send_kakao(d.address, d.title, d.message)
         else:

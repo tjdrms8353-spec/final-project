@@ -1874,3 +1874,28 @@ ERP 측 외부 연동 API 개선(available 5→10) 완료에 따른 계약 비�
 - 마이그레이션: deploy workflow가 자동 `alembic upgrade head` 수행.
 - 롤백: 이전 커밋으로 main 되돌려 push(재배포) + 필요 시 `alembic downgrade`(company_erp_connections 데이터 삭제됨에 유의).
 - Render: blueprint 잔존하나 현재 운영 트래픽은 EC2 — Render 서비스 정리 여부는 팀 결정 사항.
+
+---
+
+## 2026-12-21 — 알림센터·CEO 보고서 이메일 최종 검증 및 잔여 결함 수정
+
+### 검증 범위
+- 알림센터: 내부 경영/외부 환경/종합 경영 분류(alert_class)·필터·유효 알림만 표시·목록-집계-사이드바 배지 일치 확인(로컬 SQLite 실기동 검증).
+- CEO 보고서 이메일: 저장 보고서 재사용(AI 재분석 없음)·첨부 PDF와 웹 보고서 동일 content 렌더링·발송 큐 등록/중복 차단·수신자 설정 확인.
+
+### 수정한 실제 결함 (12/18 작업분 잔여)
+1. **자동 보고서 발송 누락**: `dispatch_monthly_reports`가 해당 월 보고서를 새로 생성한 틱에는 `rep not in out` 조건 때문에 이메일 큐 등록을 건너뜀(다음 틱에서야 발송됨) — 신규 생성과 발송 등록을 같은 호출에서 처리하도록 정정.
+2. **AI 분석 알림 중복·기회 알림**: 규칙 기반 risk 분석의 `active_alerts`는 이미 목록에 표시된 탐지 알림의 복제라 "AI 종합 분석 위험" 알림이 같은 위험을 두 경로로 중복 표시, growth/direction/strategy도 일반 기회 알림이 되어 CEO 알림 정책(중요 위험 위주)과 불일치 → `risk` 유형 + AI가 직접 산출한 `risk_grade`(LLM)가 주의 이상일 때만 알림. 기존 생성분은 해소 로직으로 자동 정리.
+3. **첨부 PDF 저장 필드 누락**: monthly_management PDF가 저장 content의 주요 경영 이슈·기타 관찰 위험·성장 기회·CEO 의사결정·의사결정 대안 비교·자료 불일치를 출력하지 않아 웹 보고서와 내용 불일치 → 해당 저장 필드를 같은 렌더러에 추가(그래프는 제목·해설 텍스트로 대체, 기존 방침 유지).
+4. 표현 오류: PDF 전시물 표식 `▸`가 맑은고딕 글리프 미지원으로 `·`로 교체, 이메일 본문 안내 "분기 경영 보고서 메뉴"를 "월간 경영 보고서 메뉴"로 정정.
+
+### 테스트 결과
+- `pytest test_delivery test_erp_v5_risk_alerts test_report_web test_ceo_report test_report_template test_report_brief test_api test_phase_c test_stability` — 120건 통과 (로컬에서 `--basetemp=backend/tmp-pytest` 지정 필요 — %TEMP%의 pytest 폴더 권한 오류는 환경 이슈).
+- `npx vite build` 통과.
+- 로컬 실기동(기존 데모 DB): 알림 기본 목록 6건(관심 등급 제외)/include_minor 9건, 분류·필터 정상, detect_risks 재실행 시 신규 중복 알림 0건.
+- send-email API: 1차 queued=1, 2차 queued=0(중복 차단). 발송 워커 실행 시 이메일 미설정으로 전 건 `pending` 유지 — 실발송 없음(모의 검증).
+
+### 이메일 실발송을 위해 필요한 설정 (미구성)
+- `RESEND_API_KEY`(권장, HTTPS) 또는 `SMTP_HOST`/`SMTP_USER`/`SMTP_PASSWORD` — 미설정 시 큐가 `pending`으로 보존되고 설정 후 자동 발송됨.
+- 수신자: 알림 설정의 `email_address`(현재 ceo@hanbit-semitech.demo) 또는 OWNER/ADMIN 계정 메일.
+- 운영 발송 전 기존 `pending` 큐 8건(데모 알림·주간요약·이전 보고서)의 처리 방침 확인 필요.

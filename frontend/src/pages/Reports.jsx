@@ -22,6 +22,7 @@ export default function Reports() {
   const [msg, setMsg] = useState('')
   const [loading, setLoading] = useState(true)
   const [genning, setGenning] = useState(false)
+  const [sending, setSending] = useState(false)
   const generationLock = useRef(false)
   const selection = useRef(0)
 
@@ -73,6 +74,13 @@ export default function Reports() {
       const a = document.createElement('a'); a.href = url; a.download = `report_${detail.id}.pdf`; a.click(); URL.revokeObjectURL(url)
     } catch (e) { setError(e.message) }
   }
+  const sendEmail = async () => {
+    setSending(true); setError(''); setMsg('')
+    try {
+      const r = await api(`/api/reports/${detail.id}/send-email`, { method: 'POST' })
+      setMsg(r.note || '발송 큐에 등록되었습니다.')
+    } catch (e) { setError(e.message) } finally { setSending(false) }
+  }
   const allReports = data?.items || []
   const latestId = allReports[0]?.id
   const candidates = readiness?.analysis_candidates || []
@@ -88,7 +96,8 @@ export default function Reports() {
     <div className="no-print flex flex-wrap items-end justify-between gap-3">
       <div><h1 className="text-[22px] font-bold tracking-tight text-slate-900">CEO 월간 경영 보고서</h1><p className="mt-1 text-xs text-slate-500">저장된 AI 종합 경영 분석에서 CEO에게 필요한 내용과 그래프를 선별해 고정 프레임으로 편집한 최종 보고서입니다.</p></div>
       {detail && <div className="flex items-end gap-2"><p className="mr-1 max-w-[320px] text-[11px] leading-tight text-slate-400">PDF로 저장할 때 브라우저 인쇄 설정의 '머리글 및 바닥글'을 해제하면 날짜·앱 이름·주소가 제거됩니다(보고서 자체 페이지 번호는 유지).</p><button onClick={() => window.print()} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">인쇄 / PDF 저장</button>
-        {detail.has_pdf && <button onClick={downloadPdf} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-brand-700 hover:bg-slate-50">기존 PDF 다운로드</button>}</div>}
+        {detail.has_pdf && <button onClick={downloadPdf} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-brand-700 hover:bg-slate-50">기존 PDF 다운로드</button>}
+        {canWrite && <button onClick={sendEmail} disabled={sending} className="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-40">{sending ? '등록 중…' : '이메일 발송'}</button>}</div>}
     </div>
     <div className="no-print grid gap-3 rounded-xl border border-slate-200 bg-white p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
       <div className="space-y-2"><div className="text-xs font-semibold text-slate-500">신규 보고서 생성</div>

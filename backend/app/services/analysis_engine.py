@@ -189,7 +189,7 @@ def _mk_alert(db, company_id, severity, category, title, message,
     # 같은 등급이면 문구/관측값을 갱신하되 사용자의 읽음·인지 상태는 보존한다.
     if detected is not None:
         detected.add((related_type, related_id))
-    dedup_key = related_type.startswith("risk:") or related_type.startswith("news_item:")
+    dedup_key = related_type.startswith(("risk:", "news_item:", "analysis:"))
     if dedup_key:
         previous = (
             db.query(RiskAlert)
@@ -541,7 +541,64 @@ def detect_risks(db: Session, company_id: int, trigger: str = "auto") -> list[Ri
     if kpis.get("has_data"):
         evaluated.update(_KPI_NEWS_PREFIXES)
         created.extend(_detect_kpi_and_news_alerts(db, company_id, kpis, detected))
+    try:
+        created.extend(_detect_analysis_alerts(db, company_id, detected))
+        evaluated.add("analysis:")
+    except Exception as exc:
+        logger.warning("analysis alert evaluation skipped for company %s (%s)",
+                       company_id, type(exc).__name__)
     _resolve_stale_alerts(db, company_id, detected, evaluated)
+
+    # 중요 알림 이메일은 이 한 곳에서 발송 큐에 연결한다 — 신규·악화·재발된
+    # 심각/위험 등급만 즉시 발송하고, 주의는 주간 요약, 그 외는 발송하지 않는다.
+    # 같은 키의 알림은 _mk_alert가 재사용하므로 반복 발송되지 않는다.
+    if created and _setting(db, company_id, "risk_alert"):
+        for a in created:
+            if a.severity in ("심각", "위험"):
+                _queue_email_if_enabled(db, company_id, f"[긴급 위험] {a.title}", a.message)
+    return created
+
+
+def _detect_analysis_alerts(db, company_id, detected=None) -> list[RiskAlert]:
+    """저장된 AI 경영 분석 결과 중 CEO 판단이 필요한 위험만 알림에 연결한다.
+
+    - risk 유형 최신 결과만 대상으로 한다 — 오래된 분석의 알림은 해소 대상이
+      되어 최신 분석만 목록에 남는다.
+    - related_type=analysis:{id}로 결과 단위 멱등 처리 — 같은 분석을 반복 조회해도
+      알림이 늘어나지 않는다.
+    - AI가 직접 산출한 위험 등급(risk_grade)이 '주의' 이상일 때만 알린다.
+      규칙 기반 위험 분석의 active_alerts는 이미 목록에 표시된 탐지 알림의
+      복제라 같은 위험을 두 경로로 중복 표시하게 되므로 등급 유도에 쓰지 않는다.
+    - growth/direction/strategy 같은 일반 기회·방향성 분석은 알림하지 않는다 —
+      단순 지표 변동·성장 기회는 알림센터 정책상 제외한다.
+    """
+    latest = {}
+    rows = (db.query(AnalysisResult)
+            .filter(AnalysisResult.company_id == company_id)
+            .order_by(AnalysisResult.created_at.desc(), AnalysisResult.id.desc())
+            .limit(50).all())
+    for ar in rows:
+        if ar.analysis_type not in latest:
+            latest[ar.analysis_type] = ar
+    created = []
+    for ar in latest.values():
+        details = ar.details or {}
+        if ar.analysis_type != "risk":
+            continue
+        grade = details.get("risk_grade") or ""
+        if grade not in ("주의", "위험", "심각"):
+            continue
+        a = _mk_alert(
+            db, company_id, grade, "AI 위험",
+            f"AI 종합 분석 위험: {ar.title}",
+            f"AI 경영 분석({ar.title})에서 도출된 항목입니다 — 전망·가정 기반 평가이며 "
+            f"실제 확정 위험과는 구분됩니다. {ar.summary or ''} "
+            f"영향: {ar.impact or '-'} 불확실성: {ar.uncertainty or '-'} "
+            f"분석 기준일: {ar.basis_date or '-'}; 관련 화면: AI 경영 분석",
+            related_type=f"analysis:{ar.id}", related_id=ar.id,
+            detected=detected)
+        if a:
+            created.append(a)
     return created
 
 
@@ -576,7 +633,6 @@ def _detect_kpi_and_news_alerts(db, company_id, kpis, detected) -> list[RiskAler
                 if _setting(db, company_id, "risk_alert"):
                     _mk_notification(db, company_id, "risk",
                                      f"위험 알림: {a.title}", a.message)
-                    _queue_email_if_enabled(db, company_id, a.title, a.message)
 
     # 2) 영업이익률 전년동월 대비 하락
     drop = -(kpis.get("op_margin_yoy") or 0)
