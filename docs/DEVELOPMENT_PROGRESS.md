@@ -1899,3 +1899,28 @@ ERP 측 외부 연동 API 개선(available 5→10) 완료에 따른 계약 비�
 - `RESEND_API_KEY`(권장, HTTPS) 또는 `SMTP_HOST`/`SMTP_USER`/`SMTP_PASSWORD` — 미설정 시 큐가 `pending`으로 보존되고 설정 후 자동 발송됨.
 - 수신자: 알림 설정의 `email_address`(현재 ceo@hanbit-semitech.demo) 또는 OWNER/ADMIN 계정 메일.
 - 운영 발송 전 기존 `pending` 큐 8건(데모 알림·주간요약·이전 보고서)의 처리 방침 확인 필요.
+
+---
+
+## 2026-12-21 — 최종 통합 및 GCP 자동 배포 설정
+
+### GitHub 통합
+- 팀 저장소 `tjdrms8353-spec/final-project`: 병합 HEAD `ae4da08`를 `develop`·`final-pj`·`final_AJB`에 push — 팀원 커밋(파비콘 672c080·개발일지 669570e) 보존, 충돌 없음.
+- 개인 저장소 `Kimchi-2025/DAYRIBBON_AJB` main: `2cf3b0b`로 갱신 — 개인 배포 전용 `render.yaml`(dayribbon-ajb-api/web) 유지.
+- 별도 로컬 저장소 `C:\ajb\git\DAYRIBBON_AJB`도 `origin/main`(2cf3b0b)으로 fast-forward 동기화 — USB 백업 가능 상태.
+
+### GCP Cloud Build 자동 배포 (신규 구성)
+- Developer Connect 연결 `dayribbon-github`(asia-northeast3) — GitHub OAuth + Cloud Build GitHub App 설치(Installation ID 195465856, DAYRIBBON_AJB 저장소 범위)로 COMPLETE.
+- 저장소 링크 `dayribbon-ajb` → 트리거 `dayribbon-main-deploy` 생성: `Kimchi-2025/DAYRIBBON_AJB`의 `^main$` push 시 `cloudbuild.yaml` 실행.
+- 트리거 서비스 계정은 사용자 관리형 필요 → 기본 Compute SA(`1096952318826-compute@developer.gserviceaccount.com`, roles/editor) 지정.
+- `cloudbuild.yaml`은 기존 그대로 — `api:$COMMIT_SHA`·`web:$COMMIT_SHA` 이미지 빌드→push→`dayribbon-api`/`dayribbon-web` Cloud Run 배포. 수동 `gcloud builds submit` 실행 시에는 `--substitutions=COMMIT_SHA=<sha>` 필요.
+
+### 배포 검증
+- 수동 빌드 `0152fb3a`(COMMIT_SHA=ae4da08) SUCCESS → api-00007/web-00004 배포.
+- 트리거 실행 빌드 `67a7d132`(REVISION_ID=2cf3b0b1…) SUCCESS(빌드 3분 31초) → `dayribbon-api-00008-sd8`·`dayribbon-web-00005-44h` 배포 — 이미지 태그 `2cf3b0b` 일치.
+- 운영 확인: web 200 / api health 200, owner@dayribbon.demo 로그인 성공, 알림 목록 6건(미확인 6), AI 분석 19건, 월간 경영 보고서 30001(2026-11) 조회 정상 — 기존 TiDB 데이터·분석·보고서 그대로 보존.
+
+### 잔여 사항
+- 실제 이메일 발송은 미실행 — `RESEND_API_KEY`/`SMTP_*` 미설정, 운영 `pending` 큐 발송 여부는 별도 결정 필요.
+- 이메일 첨부 PDF는 웹 보고서와 동일 저장 content 기반이나 그래프·디자인은 제목+해설 텍스트로 대체(fpdf 한계).
+- 트리거 초기 시도 1건(build 52860ad1)은 Google 관리형 SA 지정 오류로 실패 — compute SA로 수정 후 정상.
